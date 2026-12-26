@@ -84,6 +84,16 @@ ol.log li.cur{color:var(--acc);font-weight:600}
 .tl .ax span{font-size:12px;text-align:center;color:var(--mut)}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;margin-top:8px}
 .legend span{display:flex;gap:6px;align-items:center}.legend i{width:22px;height:14px}
+.withside{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,330px);gap:16px;align-items:start}
+@media(max-width:1000px){.withside{grid-template-columns:minmax(0,1fr)}}
+.explain{background:var(--plane);border-radius:12px;padding:14px 16px;font-size:15px;position:sticky;top:12px}
+@media(max-width:1000px){.explain{position:static}}
+.explain h3{font-size:16px;margin:12px 0 6px}.explain h3:first-child{margin-top:0}
+.explain p{margin:0 0 8px}
+.now{list-style:none;margin:0;padding:0}.now li{padding:6px 0;border-top:1px solid var(--line)}.now li:first-child{border-top:0}
+.try{margin:0;padding-left:20px}.try li{margin-bottom:6px}
+.dl{grid-template-columns:minmax(0,1fr) minmax(0,260px) minmax(0,1fr)}
+@media(max-width:1240px){.dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dl>.panel{grid-column:1/-1;order:3}}
 </style>
 </head>
 <body>
@@ -93,6 +103,7 @@ ol.log li.cur{color:var(--acc);font-weight:600}
 
 <h2 style="margin-top:20px">Part 1. Two threads, two mutexes</h2>
 <div class="top" style="margin-top:8px"><label class="chk"><input id="ord" type="checkbox"> Fix: both threads lock A before B</label></div>
+<div class="withside"><div>
 <div class="dl">
   <div class="thr" id="d1"></div>
   <div class="panel"><label>Resource-allocation graph</label><svg id="rag" viewBox="0 0 300 220" role="img" aria-label="Resource-allocation graph"></svg><div class="note">Arrow from a mutex to a thread: the thread holds it. Arrow from a thread to a mutex: the thread is waiting for it.</div></div>
@@ -101,14 +112,37 @@ ol.log li.cur{color:var(--acc);font-weight:600}
 <div class="cap" id="dcap" aria-live="polite"></div>
 <div class="ctl"><button class="pri" id="g1" type="button">Run next T1 step</button><button class="pri" id="g2" type="button">Run next T2 step</button><button id="dreset" type="button">Start over</button></div>
 <div class="panel" style="margin-top:12px"><b>Four conditions for deadlock, right now</b><ul class="goals" id="cond"></ul></div>
+</div>
+<aside class="explain">
+<h3>What's going on</h3>
+<p>A <b>mutex</b> is a lock that only one thread can hold at a time. If a thread calls <code>lock()</code> on a mutex someone else holds, it <b>blocks</b>: it sleeps until the holder calls <code>unlock()</code>.</p>
+<p>Each thread here needs <b>both</b> mutexes A and B to use the shared bus. A <b>deadlock</b> happens when each thread holds one and waits forever for the other.</p>
+<h3>Right now</h3>
+<ul class="now" id="dnow"></ul>
+<h3>Try this</h3>
+<ol class="try"><li>Run T1 all the way to the end, then T2. No problem.</li><li>Start over. Run T1 once (it locks A), then T2 once (it locks B). What can either thread do next?</li><li>Tick "lock A before B" and try to cause a deadlock again. Why can't you?</li></ol>
+</aside></div>
 
 <h2 style="margin-top:32px">Part 2. Priority inversion on RTX</h2>
 <p>Thread L (low) locks the mutex first. Thread H (high) becomes ready at t = 2 and needs the same mutex. Thread M (medium) becomes ready at t = 3 and never touches the mutex.</p>
+<div class="withside"><div>
 <div class="top" style="margin-top:8px"><label class="chk"><input id="inh" type="checkbox"> Create the mutex with <code>osMutexPrioInherit</code></label></div>
 <div class="scroll"><div class="tl" id="tl"></div></div>
 <div class="legend"><span><i class="c run"></i>running</span><span><i class="c run cs"></i>running while holding the mutex</span><span><i class="c blk"></i>blocked on the mutex</span><span><i class="c rdy"></i>ready but preempted</span></div>
 <div class="cap" id="pcap" aria-live="polite"></div>
 <div class="ctl"><button id="pb" type="button">Back</button><button class="pri" id="pf" type="button">Step 1 ms</button><button id="pend" type="button">Jump to end</button><span class="score" id="hres"></span></div>
+</div>
+<aside class="explain">
+<h3>What's going on</h3>
+<p>RTX uses <b>preemptive priority scheduling</b>: at every moment it runs the highest-priority thread that is <b>able</b> to run. A blocked thread doesn't count, however important it is.</p>
+<p>H and L share a mutex. M never touches it, but it outranks L.</p>
+<p><b>Priority inversion</b> is when H waits for L, and L can't finish because M keeps preempting it. In effect, M is delaying H.</p>
+<p><b>Priority inheritance</b> fixes this: while L holds a mutex that H wants, L temporarily runs at H's priority, so M can't get in the way. RTX does this when you create the mutex with <code>osMutexPrioInherit</code>.</p>
+<h3>Right now</h3>
+<ul class="now" id="pnow"></ul>
+<h3>Try this</h3>
+<ol class="try"><li>With inheritance off, step to t = 4. Why is M running when H is the most important thread?</li><li>Jump to the end and note how long H waited.</li><li>Turn on inheritance and do it again. Who runs at t = 3 now, and why?</li></ol>
+</aside></div>
 </main>
 
 <script>
@@ -149,13 +183,17 @@ function ddraw() {
   const held = Object.values(D.own).some(v => v !== null), hw = [0, 1].some(k => want(k) && Object.values(D.own).includes(k));
   $('cond').innerHTML = [['Mutual exclusion: only one thread can hold a mutex', held], ['Hold and wait: a thread holds one mutex while waiting for another', hw], ['No preemption: the OS cannot take a mutex away', held], ['Circular wait: T1 waits for T2 and T2 waits for T1', dk]].map(([t, ok]) => `<li class="${ok ? 'ok' : ''}">${ok ? '●' : '○'} ${t}</li>`).join('') + `<li class="note">${dk ? 'All four hold, so the threads are deadlocked.' : 'Deadlock needs all four at the same time.'}</li>`;
   [0, 1].forEach(k => { $('g' + (k + 1)).disabled = D.T[k].pc >= D.T[k].p.length || dk; });
+  const holds = k => ['A', 'B'].filter(r => D.own[r] === k), nextOf = k => { const i = D.T[k].p[D.T[k].pc]; return !i ? null : i[0] === 'work' ? 'use the shared bus' : i[0] + '(' + i[1] + ')'; };
+  $('dnow').innerHTML = [0, 1].map(k => { const t = D.T[k], hd = holds(k), w = want(k), nx = nextOf(k);
+    const s = !nx ? 'Finished. It holds nothing.' : w ? `Holds ${hd.join(' and ') || 'nothing'}. Wants ${w}, but ${D.T[D.own[w]].n} holds it, so ${t.n} is <b>blocked</b> and sleeps until ${w} is unlocked.` : `Holds ${hd.join(' and ') || 'nothing'}. Next it will ${nx}` + (nx.startsWith('lock') ? `, and that mutex is free, so it would succeed.` : '.');
+    return `<li><b>${t.n}:</b> ${s}</li>`; }).join('') + (dk ? `<li class="warn"><b>Why this is permanent:</b> T1 can only continue when T2 unlocks ${want(0)}, and T2 can only continue when T1 unlocks ${want(1)}. Each is waiting for the other, so neither ever unlocks anything. Start over and look for the step where it became unavoidable.</li>` : '');
 }
 $('g1').onclick = () => dstep(0); $('g2').onclick = () => dstep(1);
 $('dreset').onclick = () => { dfresh(); ddraw(); }; $('ord').onchange = () => { dfresh(); ddraw(); };
 /* ---- Part 2: priority inversion ---- */
 const TASKS = [{ n: 'H', pr: 3, arr: 2, prog: ['lock', 2, 'unlock', 1] }, { n: 'M', pr: 2, arr: 3, prog: [6] }, { n: 'L', pr: 1, arr: 0, prog: ['lock', 4, 'unlock', 1] }];
 function simulate(inherit) {
-  const T = TASKS.map(t => ({ ...t, ip: 0, left: null, done: null, blocked: false })), rows = { H: [], M: [], L: [] }, ev = [];
+  const T = TASKS.map(t => ({ ...t, ip: 0, left: null, done: null, blocked: false })), rows = { H: [], M: [], L: [] }, ev = [], info = [];
   let owner = null, t = 0;
   const cur = x => { while (x.ip < x.prog.length) { const i = x.prog[x.ip]; if (typeof i === 'number') { if (x.left === null) x.left = i; return 'run'; } if (i === 'lock') { if (owner && owner !== x) { if (!x.blocked) ev.push([t, `${x.n} tries to lock the mutex, but L holds it, so ${x.n} blocks.` + (inherit ? ' With priority inheritance, L now runs at H\u2019s priority.' : '')]); x.blocked = true; return 'blk'; } if (!owner) { owner = x; x.blocked = false; ev.push([t, `${x.n} locks the mutex.`]); } x.ip++; continue; } if (i === 'unlock') { owner = null; ev.push([t, `${x.n} unlocks the mutex` + (T.some(y => y.blocked) ? ', and the waiting H takes it.' : '.')]); T.forEach(y => { if (y.blocked) y.blocked = false; }); x.ip++; continue; } } if (x.done === null) { x.done = t; ev.push([t, `${x.n} finishes.`]); } return 'done'; };
   for (t = 0; t < 40 && T.some(x => x.done === null); t++) {
@@ -164,13 +202,14 @@ function simulate(inherit) {
     const eff = x => inherit && owner === x && T.some(y => y.blocked) ? Math.max(x.pr, ...T.filter(y => y.blocked).map(y => y.pr)) : x.pr;
     const cand = T.filter(x => st[x.n] === 'run').sort((a, b) => eff(b) - eff(a));
     const r = cand[0];
+    info.push({ owner: owner ? owner.n : null, boosted: !!(owner && eff(owner) > owner.pr), st: { ...st }, run: r ? r.n : null });
     T.forEach(x => { rows[x.n].push(st[x.n] === 'none' || st[x.n] === 'done' ? '' : x === r ? (owner === x ? 'run cs' : 'run') : st[x.n] === 'blk' ? 'blk' : 'rdy'); });
     if (r) { r.left--; if (r.left === 0) { r.left = null; r.ip++; } }
   }
   T.forEach(x => cur(x));
   const end = Math.max(...T.map(x => x.done)); Object.values(rows).forEach(a => { while (a.length < end) a.push(''); a.length = end; });
   const H = T.find(x => x.n === 'H');
-  return { rows, ev, end, hResp: H.done - H.arr };
+  info.length = end; return { rows, ev, end, hResp: H.done - H.arr, info };
 }
 let PI = { i: 0 };
 function pdraw() {
@@ -182,6 +221,19 @@ function pdraw() {
   const evs = s.ev.filter(e => e[0] === PI.i - 1 || (PI.i >= n && e[0] === n)).map(e => e[1]);
   $('pcap').innerHTML = PI.i === 0 ? 'Press Step to run the first millisecond.' : `<b>${PI.i - 1}–${PI.i} ms.</b> ` + esc([...evs, describe(s, PI.i - 1)].join(' '));
   $('pb').disabled = PI.i === 0; $('pf').disabled = $('pend').disabled = PI.i >= n;
+  const j = PI.i - 1, inh = $('inh').checked;
+  if (j < 0) $('pnow').innerHTML = '<li>Press <b>Step 1 ms</b>. Each step shows one millisecond.</li>';
+  else {
+    const I = s.info[j], nm = { H: 'high', M: 'medium', L: 'low' }, run = I.run;
+    const why = k => { const st = I.st[k], r = s.rows[k][j];
+      if (st === 'none') return `Not ready yet. It becomes ready at t = ${TASKS.find(x => x.n === k).arr}.`;
+      if (st === 'done') return 'Finished.';
+      if (r === 'blk') return `<b>Blocked.</b> It needs the mutex, but L holds it. It can't run until L unlocks, no matter how high its priority is.`;
+      if (r.startsWith('run')) return `<b>Running.</b> ` + (k === 'L' && I.boosted ? `L is low priority, but it holds the mutex H is waiting for, so with inheritance it <b>runs at H's high priority</b>. M can't preempt it.` : k === 'M' && s.rows.H[j] === 'blk' ? `It is the highest-priority thread that is <b>able</b> to run, because H is blocked. So M runs, and H keeps waiting for L, which can't run either. <b>This is priority inversion:</b> a medium thread is delaying a high one.` : `It is the highest-priority thread that is ready.`) + (I.owner === k ? ' It holds the mutex.' : '');
+      return `<b>Ready, but not running.</b> ${run} outranks it` + (run === 'L' && I.boosted ? ` because L has inherited H's priority` : '') + `.` + (I.owner === k ? ` It still holds the mutex, so H stays stuck.` : '');
+    };
+    $('pnow').innerHTML = `<li class="note">At t = ${j} ms. Mutex: ${I.owner ? 'held by ' + I.owner : 'free'}${I.boosted ? ' (L boosted to high)' : ''}.</li>` + ['H', 'M', 'L'].map(k => `<li><b>${k} (${nm[k]}):</b> ${why(k)}</li>`).join('');
+  }
   $('hres').textContent = PI.i >= n ? `H waited ${s.hResp} ms from becoming ready to finishing${$('inh').checked ? ' (with inheritance)' : ' (no inheritance)'}.` : '';
 }
 function describe(s, j) { const run = ['H', 'M', 'L'].find(k => s.rows[k][j].startsWith('run')); if (!run) return 'The CPU is idle.'; const why = run === 'M' && s.rows.H[j] === 'blk' ? ' M has higher priority than L, so it runs while H is stuck waiting for L. This is priority inversion.' : run === 'L' && s.rows.H[j] === 'blk' ? ' L runs at H\u2019s priority, so M cannot preempt it.' : ''; return `${run} runs.` + why; }
