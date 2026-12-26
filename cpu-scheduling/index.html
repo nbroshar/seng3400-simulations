@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CPU scheduling simulator</title>
+<meta name="claude:search" content="An interactive CPU scheduling simulator for an operating systems course. Students enter processes with arrival and burst times, pick FCFS, SJF or round robin, and step through the ready queue, CPU and a Gantt chart. A predict mode asks them to choose the next process and fill in finish and waiting times before the answers are shown.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#1d1f22,#ecece8);--mut:light-dark(#8a9097,#8f948f);--line:light-dark(#d8d8d4,#3a3a37);--plane:light-dark(#f0f0ec,#252523);--acc:light-dark(#c2410c,#fb8b4b);--accbg:light-dark(#fde7da,#4a2a18);--ok:light-dark(#1f7a3a,#6fd08f);--bad:light-dark(#b42318,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0 0 4px}
+h2{font-size:20px;margin:0 0 10px}
+p{margin:0 0 8px;max-width:70ch}
+.sub{color:var(--mut)}
+.grid{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:20px;margin-top:16px}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--plane);border-radius:12px;padding:16px}
+label{font-size:14px;color:var(--mut);display:block;margin-bottom:4px}
+input,select,button{font:inherit;font-size:16px;color:var(--ink)}
+input,select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px;width:100%}
+button{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-height:44px;cursor:pointer}
+button:hover{border-color:var(--ink)}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+.row>*{flex:1 1 90px}
+table{border-collapse:collapse;width:100%}
+th,td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+th{font-size:13px;color:var(--mut);font-weight:500}
+#jobs td input{min-height:38px;padding:4px 8px}
+#jobs td:last-child{width:44px}
+.x{min-height:38px;padding:0 10px}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,200px);gap:16px;align-items:start}
+@media(max-width:600px){.stage{grid-template-columns:minmax(0,1fr)}}
+.lane{display:flex;gap:8px;flex-wrap:wrap;min-height:58px;align-items:center;padding:8px;border-bottom:2px solid var(--line)}
+.chip{min-width:72px;padding:10px 12px;border:2px solid var(--ink);border-radius:10px;text-align:center;font-weight:700;background:var(--bg)}
+.chip small{display:block;font-weight:400;font-size:13px;color:var(--mut)}
+.chip.hot{border-color:var(--acc);color:var(--acc);background:var(--accbg)}
+.chip.done{border-color:var(--mut);color:var(--mut);background:var(--plane)}
+.cpu{border:3px solid var(--mut);border-radius:14px;padding:10px;text-align:center;min-height:110px}
+.cpu.on{border-color:var(--acc)}
+.cpu b{display:block;color:var(--mut);font-size:15px;margin-bottom:6px}
+.cpu.on b{color:var(--acc)}
+.empty{color:var(--mut);font-size:14px}
+.clock{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}
+.gantt{position:relative;height:56px;margin:8px 0 30px;border-bottom:2px solid var(--mut)}
+.bar{position:absolute;top:0;height:56px;border:2px solid var(--mut);background:var(--plane);border-radius:4px;display:flex;align-items:center;justify-content:center;font-weight:700;transition:width .5s ease;overflow:hidden;white-space:nowrap}
+.bar.hot{border-color:var(--acc);background:var(--accbg);color:var(--acc)}
+.bar.idle{background:repeating-linear-gradient(45deg,transparent 0 6px,var(--line) 6px 8px);color:var(--mut);font-weight:400}
+.tick{position:absolute;top:62px;transform:translateX(-50%);font-size:14px;font-variant-numeric:tabular-nums}
+.cap{background:var(--plane);border-radius:10px;padding:12px 14px;margin:12px 0;font-size:17px;min-height:52px}
+.cap b{color:var(--acc);margin-right:8px}
+.ctl{display:flex;gap:8px;flex-wrap:wrap}
+.ask{border:2px solid var(--acc);border-radius:12px;padding:14px;margin:12px 0}
+.ask .row{margin-top:8px}
+.fb{margin-top:8px;font-weight:600}
+.fb.ok{color:var(--ok)}.fb.bad{color:var(--bad)}
+.score{font-weight:700}
+.cmp{display:grid;gap:6px;margin-top:8px}
+.cmp div{display:grid;grid-template-columns:70px minmax(0,1fr) 70px;gap:8px;align-items:center;font-size:14px}
+.cmp i{display:block;height:18px;background:var(--mut);border-radius:3px}
+.cmp .me i{background:var(--acc)}
+.hide{display:none!important}
+.res td input{min-height:36px;padding:4px 6px;width:5.5em}
+.res td.ok{color:var(--ok);font-weight:700}.res td.bad{color:var(--bad);font-weight:700}
+.note{font-size:14px;color:var(--mut);margin-top:8px}
+@media(prefers-reduced-motion:reduce){.bar{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>CPU scheduling simulator</h1>
+<p class="sub">Set up processes, pick an algorithm, then step through what the scheduler does. Turn on predict mode to test yourself before each answer is shown.</p>
+
+<div class="grid">
+<section class="panel" aria-label="Setup">
+  <h2>Setup</h2>
+  <div class="row">
+    <div><label for="alg">Algorithm</label>
+      <select id="alg"><option value="FCFS">FCFS</option><option value="SJF">SJF (nonpreemptive)</option><option value="RR" selected>Round robin</option></select></div>
+    <div id="qwrap"><label for="q">Quantum (ms)</label><input id="q" type="number" min="1" max="20" value="4"></div>
+  </div>
+  <table id="jobs" style="margin-top:12px"><thead><tr><th>Process</th><th>Arrival</th><th>Burst</th><th></th></tr></thead><tbody></tbody></table>
+  <div class="row" style="margin-top:8px"><button id="add" type="button">Add process</button><button id="lesson" type="button">Lesson example</button></div>
+  <div class="row" style="margin-top:8px">
+    <div><label for="seed">Seed</label><input id="seed" type="text" inputmode="numeric" placeholder="e.g. 4821"></div>
+    <button id="gen" type="button">Generate job set</button>
+  </div>
+  <p class="note">The same seed always gives the same job set, so a homework question can name one.</p>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:12px;color:var(--ink);font-size:16px"><input id="pred" type="checkbox" style="width:22px;min-height:22px"> Predict mode</label>
+  <p class="note">Ties go to the process that arrived first, then the lower number. In round robin, a process arriving at the moment a quantum ends joins the queue before the preempted process.</p>
+</section>
+
+<section aria-label="Simulation">
+  <div class="stage">
+    <div>
+      <label>Ready queue (front on the left)</label>
+      <div class="lane" id="queue"></div>
+      <label style="margin-top:12px">Finished</label>
+      <div class="lane" id="done" style="border:0"></div>
+    </div>
+    <div>
+      <div class="clock" id="clock">t = 0 ms</div>
+      <div class="cpu" id="cpu"><b>CPU</b><div id="cpuin"></div></div>
+    </div>
+  </div>
+  <label style="margin-top:16px">Gantt chart</label>
+  <div class="gantt" id="gantt"></div>
+  <div class="cap" id="cap" aria-live="polite"></div>
+  <div class="ask hide" id="ask">
+    <div id="askq"></div>
+    <div class="row" id="askbtns"></div>
+    <div class="row hide" id="askend"><div><label for="endt">The CPU switches away at t =</label><input id="endt" type="number" min="0"></div><button class="pri" id="endok" type="button">Check</button></div>
+    <div class="fb" id="fb"></div>
+  </div>
+  <div class="ctl">
+    <button id="back" type="button">Back</button>
+    <button class="pri" id="step" type="button">Step</button>
+    <button id="play" type="button">Play</button>
+    <button id="reset" type="button">Reset</button>
+    <span class="score" id="score" style="align-self:center"></span>
+  </div>
+
+  <h2 style="margin-top:24px">Results</h2>
+  <div class="scroll"><table class="res" id="res"></table></div>
+  <div id="resask" class="hide"><p class="note">Predict mode: fill in the finish and waiting times, then check.</p><button class="pri" id="rescheck" type="button">Check my answers</button> <span class="fb" id="resfb"></span></div>
+  <div id="cmpwrap"><h2 style="margin-top:24px">Average waiting time, same job set</h2><div class="cmp" id="cmp"></div></div>
+</section>
+</div>
+</main>
+
+<script>
+{
+/* ---------- scheduler (pure) ---------- */
+function schedule(jobs, alg, Q) {
+  const n = jobs.length, rem = jobs.map(j => j.burst), fin = Array(n).fill(null);
+  const order = jobs.map((j, i) => i).sort((a, b) => jobs[a].arr - jobs[b].arr || a - b);
+  let t = 0, k = 0, ready = [], slices = [], steps = [];
+  const admit = upto => { while (k < n && jobs[order[k]].arr <= upto) ready.push(order[k++]); };
+  admit(0);
+  while (fin.some(f => f === null)) {
+    if (!ready.length) { const nt = jobs[order[k]].arr; slices.push({ p: -1, s: t, e: nt }); steps.push({ kind: 'idle', s: t, e: nt, queue: [], arrived: [] }); t = nt; admit(t); continue; }
+    let pick = 0;
+    if (alg === 'SJF') ready.forEach((p, i) => { const b = ready[pick]; if (rem[p] < rem[b] || (rem[p] === rem[b] && (jobs[p].arr < jobs[b].arr || (jobs[p].arr === jobs[b].arr && p < b)))) pick = i; });
+    const choices = ready.slice();
+    const p = ready.splice(pick, 1)[0];
+    const run = alg === 'RR' ? Math.min(Q, rem[p]) : rem[p];
+    const s = t; t += run; rem[p] -= run;
+    const before = k; admit(t); const arrived = order.slice(before, k);
+    let after;
+    if (rem[p] === 0) { fin[p] = t; after = 'done'; } else { ready.push(p); after = 'queue'; }
+    slices.push({ p, s, e: t });
+    steps.push({ kind: 'run', p, s, e: t, left: rem[p], after, choices, queue: ready.slice(), arrived });
+  }
+  const res = jobs.map((j, i) => ({ fin: fin[i], tat: fin[i] - j.arr, wait: fin[i] - j.arr - j.burst }));
+  const avgW = res.reduce((a, r) => a + r.wait, 0) / n;
+  const runs = steps.filter(x => x.kind === 'run'); let switches = 0; for (let i = 1; i < runs.length; i++) if (runs[i].p !== runs[i - 1].p) switches++;
+  return { slices, steps, res, avgW, avgT: res.reduce((a, r) => a + r.tat, 0) / n, switches, end: t };
+}
+
+
+/* ---------- state ---------- */
+const $ = id => document.getElementById(id);
+const LESSON = [{ arr: 0, burst: 9 }, { arr: 0, burst: 5 }, { arr: 0, burst: 3 }];
+const st = { jobs: LESSON.map(j => ({ ...j })), alg: 'RR', Q: 4, seed: '', pred: false, i: 0, marks: {}, phase: 'pick', resChecked: false };
+let sim = null, timer = null;
+const nm = p => 'P' + (p + 1);
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+
+function rng(seed) { let a = 0; for (const c of String(seed)) a = (a * 31 + c.charCodeAt(0)) >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function genJobs(seed) {
+  const r = rng(seed), n = 4 + Math.floor(r() * 2), jobs = []; let a = 0;
+  for (let i = 0; i < n; i++) { jobs.push({ arr: i === 0 ? 0 : (a += Math.floor(r() * 4)), burst: 1 + Math.floor(r() * 9) }); }
+  return jobs;
+}
+
+/* ---------- setup panel ---------- */
+function drawJobs() {
+  $('jobs').tBodies[0].innerHTML = st.jobs.map((j, i) => `<tr><td><b>${nm(i)}</b></td>
+    <td><input id="a${i}" type="number" min="0" max="50" value="${j.arr}" aria-label="${nm(i)} arrival"></td>
+    <td><input id="b${i}" type="number" min="1" max="30" value="${j.burst}" aria-label="${nm(i)} burst"></td>
+    <td><button class="x" data-x="${i}" type="button" aria-label="Remove ${nm(i)}" ${st.jobs.length < 2 ? 'disabled' : ''}>×</button></td></tr>`).join('');
+  $('add').disabled = st.jobs.length >= 6;
+}
+function readJobs() {
+  st.jobs = st.jobs.map((j, i) => ({ arr: Math.max(0, Math.min(50, parseInt($('a' + i).value) || 0)), burst: Math.max(1, Math.min(30, parseInt($('b' + i).value) || 1)) }));
+}
+function rebuild() {
+  st.alg = $('alg').value; st.Q = Math.max(1, Math.min(20, parseInt($('q').value) || 1)); st.pred = $('pred').checked;
+  $('qwrap').classList.toggle('hide', st.alg !== 'RR');
+  sim = schedule(st.jobs, st.alg, st.Q);
+  st.i = 0; st.marks = {}; st.phase = 'pick'; st.resChecked = false; st.chk = null; stop();
+  render(); save();
+}
+
+/* ---------- render ---------- */
+function stateAt(i) {           // state after the first i steps
+  const done = [], left = st.jobs.map(j => j.burst); let t = 0, queue = null, last = null;
+  for (let k = 0; k < i; k++) { const s = sim.steps[k]; t = s.e; last = s; queue = s.queue; if (s.kind === 'run') { left[s.p] = s.left; if (s.after === 'done') done.push(s.p); } }
+  if (queue === null) queue = st.jobs.map((j, p) => p).filter(p => st.jobs[p].arr === 0).sort((a, b) => a - b);
+  if (last && last.kind === 'idle') queue = st.jobs.map((j, p) => p).filter(p => st.jobs[p].arr === last.e && !done.includes(p)).sort((a, b) => a - b);
+  return { done, left, t, queue, last };
+}
+function render() {
+  const S = stateAt(st.i), total = sim.steps.length, L = S.last;
+  $('clock').textContent = `t = ${S.t} ms`;
+  const hot = L && L.kind === 'run' && L.after === 'queue' ? L.p : -1;
+  $('queue').innerHTML = S.queue.length ? S.queue.map(p => `<div class="chip ${p === hot ? 'hot' : ''}">${nm(p)}<small>${S.left[p]} left</small></div>`).join('') : '<span class="empty">empty</span>';
+  $('done').innerHTML = S.done.length ? S.done.map(p => `<div class="chip ${L && L.p === p && L.after === 'done' ? 'hot' : 'done'}">${nm(p)}<small>at ${sim.res[p].fin}</small></div>`).join('') : '<span class="empty">none yet</span>';
+  const on = L && L.kind === 'run';
+  $('cpu').classList.toggle('on', !!on);
+  $('cpuin').innerHTML = on ? `<div class="chip hot" style="display:inline-block">${nm(L.p)}<small>ran ${L.s}–${L.e}</small></div>` : `<span class="empty">${L && L.kind === 'idle' ? 'idle' : 'waiting to start'}</span>`;
+  // Gantt
+  const end = sim.end, shown = sim.steps.slice(0, st.i);
+  let ticks = new Set([0]);
+  $('gantt').innerHTML = shown.map((s, k) => { ticks.add(s.e); const cls = s.kind === 'idle' ? 'idle' : (k === st.i - 1 ? 'hot' : '');
+    return `<div class="bar ${cls}" style="left:${s.s / end * 100}%;width:${(s.e - s.s) / end * 100}%">${s.kind === 'idle' ? 'idle' : nm(s.p)}</div>`; }).join('')
+    + [...ticks].map(x => `<span class="tick" style="left:${x / end * 100}%">${x}</span>`).join('');
+  // caption
+  $('cap').innerHTML = `<b>${st.i}/${total}</b>${esc(caption(L, S))}`;
+  // controls
+  $('back').disabled = st.i === 0 && st.phase === 'pick';
+  $('step').disabled = st.i >= total || (st.pred && st.i < total);
+  $('play').disabled = st.i >= total || st.pred;
+  $('play').textContent = timer ? 'Pause' : 'Play';
+  const ms = Object.values(st.marks), right = ms.reduce((a, m) => a + m.pick + m.end, 0);
+  $('score').textContent = st.pred && ms.length ? `Score: ${right} of ${ms.length * 2} (${ms.length} step${ms.length > 1 ? 's' : ''}, 2 questions each)` : '';
+  drawAsk(S);
+  drawRes();
+}
+function caption(L, S) {
+  if (!L) {
+    const a = st.alg === 'RR' ? `round robin with a ${st.Q} ms quantum` : st.alg === 'SJF' ? 'nonpreemptive SJF: shortest burst first' : 'FCFS: first come, first served';
+    return `Scheduler: ${a}. Processes that have arrived wait in the ready queue.`;
+  }
+  if (L.kind === 'idle') return `No process is ready, so the CPU sits idle until the next arrival at t = ${L.e}.`;
+  const arr = L.arrived.length ? ` ${L.arrived.map(nm).join(', ')} arrived meanwhile and joined the queue.` : '';
+  let why = '';
+  if (st.alg === 'SJF' && L.choices.length > 1) why = ` It had the shortest burst of ${L.choices.map(nm).join(', ')}.`;
+  if (st.alg === 'FCFS' && L.choices.length > 1) why = ' It was first in line.';
+  if (L.after === 'done') return `${nm(L.p)} runs ${L.s}–${L.e} and finishes.${why}${arr}`;
+  return `${nm(L.p)} uses its full quantum (${L.s}–${L.e}), is preempted with ${L.left} ms left, and goes to the back.${arr}`;
+}
+function drawAsk(S) {
+  const total = sim.steps.length, review = st.phase === 'review';
+  const show = st.pred && (st.i < total || review);
+  $('ask').classList.toggle('hide', !show);
+  if (!show) return;
+  $('askend').classList.add('hide'); $('askbtns').innerHTML = '';
+  if (review) {
+    const m = st.marks[st.i - 1], s = sim.steps[st.i - 1], last = st.i >= total;
+    const ok = (g, t) => `<div class="fb ${g ? 'ok' : 'bad'}">${g ? '✓' : '✗'} ${esc(t)}</div>`;
+    $('askq').innerHTML = `<b>Step ${st.i} checked.</b>` + ok(m.pick, m.pick ? `${nm(s.p)} gets the CPU next.` : `Next process: ${m.why}`) + ok(m.end, m.endMsg);
+    $('askbtns').innerHTML = `<button class="pri" type="button" id="nextp">${last ? 'Fill in the results' : 'Next prediction'}</button>`;
+    $('fb').textContent = '';
+    return;
+  }
+  const nx = sim.steps[st.i];
+  if (nx.kind === 'idle') { $('askq').innerHTML = '<b>Nothing is ready.</b> What happens next?'; $('askbtns').innerHTML = `<button type="button" data-pick="idle">The CPU idles until the next arrival</button>`; return; }
+  if (st.phase === 'pick') {
+    $('askq').innerHTML = `<b>Step ${st.i + 1}. Predict:</b> which process gets the CPU next?`;
+    $('askbtns').innerHTML = S.queue.map(p => `<button type="button" data-pick="${p}">${nm(p)}</button>`).join('');
+  } else {
+    $('askq').innerHTML = `<b>${st.cur.pick ? nm(nx.p) + ' is right.' : 'Not quite: it is ' + nm(nx.p) + '.'}</b> ${st.cur.pick ? '' : esc(st.cur.why) + ' '}When does ${nm(nx.p)} give up the CPU?`;
+    $('askend').classList.remove('hide');
+  }
+}
+function drawRes() {
+  const fin = st.i >= sim.steps.length, quiz = st.pred && fin && !st.resChecked, hideAns = st.pred && !st.resChecked;
+  const r = sim.res;
+  let h = '<thead><tr><th class="name">Process</th><th>Arrival</th><th>Burst</th><th>Finish</th><th>Turnaround</th><th>Waiting</th></tr></thead><tbody>';
+  st.jobs.forEach((j, p) => {
+    const cell = (k, v) => quiz ? `<td><input id="r${k}${p}" type="number" aria-label="${nm(p)} ${k === 'f' ? 'finish' : 'waiting'}"></td>` : `<td class="${st.chk ? st.chk[k + p] : ''}">${hideAns && !fin ? '?' : hideAns ? '' : v}</td>`;
+    h += `<tr><td class="name"><b>${nm(p)}</b></td><td>${j.arr}</td><td>${j.burst}</td>${cell('f', r[p].fin)}<td>${hideAns ? '?' : r[p].tat}</td>${cell('w', r[p].wait)}</tr>`;
+  });
+  h += `<tr><td class="name">Average</td><td></td><td></td><td></td><td>${hideAns ? '?' : sim.avgT.toFixed(2)}</td><td>${hideAns ? '?' : sim.avgW.toFixed(2)}</td></tr></tbody>`;
+  $('res').innerHTML = h;
+  $('resask').classList.toggle('hide', !quiz);
+  $('cmpwrap').classList.toggle('hide', hideAns);
+  if (!hideAns) {
+    const rows = ['FCFS', 'SJF', 'RR'].map(a => ({ a, v: schedule(st.jobs, a, st.Q).avgW }));
+    const mx = Math.max(...rows.map(x => x.v), 1);
+    $('cmp').innerHTML = rows.map(x => `<div class="${x.a === st.alg ? 'me' : ''}"><span>${x.a === 'RR' ? 'RR q=' + st.Q : x.a}</span><i style="width:${Math.max(2, x.v / mx * 100)}%"></i><span>${x.v.toFixed(2)} ms</span></div>`).join('') + `<p class="note">Context switches in this run: ${sim.switches} (a process that keeps the CPU after its quantum ends is not counted).</p>`;
+  }
+}
+
+/* ---------- actions ---------- */
+function stepF() { if (st.i < sim.steps.length) { st.i++; st.phase = 'pick'; $('fb').textContent = ''; render(); save(); } }
+function stop() { if (timer) { clearInterval(timer); timer = null; } }
+function feedback(ok, msg) { const f = $('fb'); f.className = 'fb ' + (ok ? 'ok' : 'bad'); f.textContent = msg; }
+function why(nx) {
+  if (st.alg === 'FCFS') return `FCFS takes the front of the queue: ${nm(nx.p)}.`;
+  if (st.alg === 'SJF') return `SJF takes the shortest burst among ${nx.choices.map(nm).join(', ')}: ${nm(nx.p)}.`;
+  return `Round robin takes the front of the queue: ${nm(nx.p)}.`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.x !== undefined) { readJobs(); st.jobs.splice(+b.dataset.x, 1); drawJobs(); rebuild(); }
+  else if (b.id === 'nextp') {
+    st.phase = 'pick';
+    if (st.i >= sim.steps.length) { render(); $('res').scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => $('rf0')?.focus(), 400); }
+    else { render(); $('askbtns').querySelector('button')?.focus(); }
+  }
+  else if (b.dataset.pick !== undefined) {
+    const nx = sim.steps[st.i];
+    if (b.dataset.pick === 'idle') { stepF(); return; }
+    st.cur = { pick: +b.dataset.pick === nx.p, why: why(nx) };
+    st.phase = 'end'; render(); $('endt').value = ''; $('endt').focus();
+  }
+});
+$('endok').onclick = () => {
+  const nx = sim.steps[st.i], raw = $('endt').value.trim();
+  if (raw === '' || isNaN(+raw)) { feedback(false, 'Type a time in ms first.'); $('endt').focus(); return; }
+  const v = +raw;
+  const how = st.alg === 'RR' ? (nx.after === 'done' ? `it needed only ${nx.e - nx.s} ms, which fits in the ${st.Q} ms quantum` : `its ${st.Q} ms quantum ran out`) : 'it runs to completion';
+  st.marks[st.i] = { pick: st.cur.pick, why: st.cur.why, end: v === nx.e, endMsg: v === nx.e ? `It gives up the CPU at t = ${nx.e}, because ${how}.` : `You said t = ${v}. It gives up the CPU at t = ${nx.e}, because ${how}.` };
+  st.i++; st.phase = 'review'; render(); save();
+  $('nextp')?.focus();
+};
+$('endt').addEventListener('keydown', e => { if (e.key === 'Enter') $('endok').click(); });
+$('step').onclick = () => { stop(); stepF(); };
+$('back').onclick = () => { stop(); if (st.phase === 'review' || st.phase === 'end') { if (st.phase === 'review') st.i--; delete st.marks[st.i]; st.phase = 'pick'; } else if (st.i > 0) { st.i--; delete st.marks[st.i]; } $('fb').textContent = ''; render(); save(); };
+$('reset').onclick = () => { readJobs(); rebuild(); $('fb').textContent = ''; };
+$('play').onclick = () => { if (timer) { stop(); render(); return; } timer = setInterval(() => { stepF(); if (st.i >= sim.steps.length) { stop(); render(); } }, 1600); render(); };
+$('add').onclick = () => { readJobs(); if (st.jobs.length < 6) st.jobs.push({ arr: 0, burst: 4 }); drawJobs(); rebuild(); };
+$('lesson').onclick = () => { st.jobs = LESSON.map(j => ({ ...j })); $('alg').value = 'RR'; $('q').value = 4; drawJobs(); rebuild(); };
+$('gen').onclick = () => { const s = $('seed').value.trim() || String(Math.floor(Math.random() * 9000 + 1000)); $('seed').value = s; st.seed = s; st.jobs = genJobs(s); drawJobs(); rebuild(); };
+$('rescheck').onclick = () => {
+  st.chk = {}; let ok = 0;
+  st.jobs.forEach((j, p) => { for (const k of ['f', 'w']) { const v = parseInt($('r' + k + p).value), want = k === 'f' ? sim.res[p].fin : sim.res[p].wait; const g = v === want; st.chk[k + p] = g ? 'ok' : 'bad'; ok += g; } });
+  st.resChecked = true; render(); $('resfb').textContent = '';
+  $('cap').innerHTML = `<b>Check</b>${ok} of ${st.jobs.length * 2} results right. Green cells were right, red cells show the correct value. Waiting time = finish − arrival − burst.`;
+};
+['alg', 'q', 'pred'].forEach(id => $(id).addEventListener('change', () => { readJobs(); st.chk = null; rebuild(); }));
+$('jobs').addEventListener('change', () => { readJobs(); st.chk = null; rebuild(); });
+document.addEventListener('keydown', e => { if (e.target.matches('input,select')) return; if (e.key === 'ArrowRight' && !$('step').disabled) stepF(); if (e.key === 'ArrowRight' && $('nextp')) $('nextp').click(); if (e.key === 'ArrowLeft' && !$('back').disabled) $('back').click(); });
+
+/* ---------- keep state across reloads ---------- */
+function save() { try { localStorage.setItem('sched-sim-v1', JSON.stringify({ jobs: st.jobs, alg: st.alg, Q: st.Q, seed: st.seed, pred: st.pred, i: st.i })); } catch (e) {} self.claude?.hot?.snapshot?.(() => ({ jobs: st.jobs, alg: st.alg, Q: st.Q, seed: st.seed, pred: st.pred, i: st.i })); }
+function start(d) {
+  if (!d || !d.jobs) { try { d = JSON.parse(localStorage.getItem('sched-sim-v1') || 'null'); } catch (e) { d = null; } }
+  if (d && Array.isArray(d.jobs) && d.jobs.length) { st.jobs = d.jobs.slice(0, 6).map(j => ({ arr: +j.arr || 0, burst: Math.max(1, +j.burst || 1) })); $('alg').value = ['FCFS', 'SJF', 'RR'].includes(d.alg) ? d.alg : 'RR'; $('q').value = d.Q || 4; $('seed').value = d.seed || ''; $('pred').checked = !!d.pred; }
+  drawJobs(); rebuild();
+  if (d && d.i && !st.pred) { st.i = Math.min(d.i, sim.steps.length); render(); }
+}
+if (typeof document !== 'undefined' && document.getElementById('jobs')) {
+  self.claude?.hot?.ready ? self.claude.hot.ready(start) : start(self.claude?.hot?.data ?? null);
+}
+}
+</script>
+</body>
+</html>
