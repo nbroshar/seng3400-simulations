@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polling, interrupts and DMA</title>
+<meta name="claude:search" content="An interactive I/O lab for an operating systems course. Students step through a polling handshake, interrupt-driven I/O and a DMA transfer that wakes an RTX5 thread through a semaphore, then compare the CPU cost of polling, interrupts and DMA for different block sizes.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#1d1f22,#ecece8);--mut:light-dark(#8a9097,#8f948f);--line:light-dark(#d8d8d4,#3a3a37);--plane:light-dark(#f0f0ec,#252523);--acc:light-dark(#c2410c,#fb8b4b);--accbg:light-dark(#fde7da,#4a2a18);--ok:light-dark(#1f7a3a,#6fd08f);--bad:light-dark(#b42318,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0 0 4px}
+h2{font-size:20px;margin:0 0 10px}
+p{margin:0 0 8px;max-width:75ch}
+.sub{color:var(--mut)}
+label{font-size:14px;color:var(--mut);display:block;margin-bottom:4px}
+input,select,button{font:inherit;font-size:16px;color:var(--ink)}
+select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
+button{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-height:44px;cursor:pointer;text-align:left}
+button:hover{border-color:var(--ink)}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;text-align:center}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.top{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}
+.top>div{flex:0 1 auto}
+.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:16px;margin:0;min-height:44px}
+.chk input{width:22px;height:22px}
+.intro{background:var(--plane);border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:16px}
+@media(max-width:860px){.layout{grid-template-columns:minmax(0,1fr)}}
+.diagram{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.band{display:grid;grid-template-columns:120px minmax(0,1fr);border-bottom:1px solid var(--line);min-height:120px}
+.band:last-child{border-bottom:0}
+.band>b{padding:10px;font-size:14px;color:var(--mut);font-weight:600;background:var(--plane);display:flex;align-items:center}
+.band.on>b{color:var(--acc);background:var(--accbg)}
+.lane{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:10px}
+@media(max-width:600px){.band{grid-template-columns:minmax(0,1fr)}.band>b{padding:6px 10px}}
+.actor{border:2px solid var(--mut);color:var(--mut);border-radius:10px;padding:8px 12px;font-weight:600;background:var(--bg);flex:1 1 130px;max-width:220px;text-align:center;font-size:15px;transition:all .3s}
+.actor.hot{border-color:var(--acc);color:var(--acc);background:var(--accbg);box-shadow:0 0 0 4px var(--accbg)}
+.actor.seen{border-color:var(--ink);color:var(--ink)}
+.side{display:grid;gap:12px;align-content:start}
+.panel{background:var(--plane);border-radius:12px;padding:14px}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:4px 10px;font-size:15px}
+.kv span:nth-child(odd){color:var(--mut)}
+.kv span.chg{color:var(--acc);font-weight:700}
+.cap{background:var(--plane);border-radius:10px;padding:12px 14px;margin:12px 0;font-size:17px;min-height:52px}
+.cap .n{color:var(--acc);margin-right:8px;font-weight:700}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ask{border:2px solid var(--acc);border-radius:12px;padding:14px;margin:12px 0}
+.opts{display:grid;gap:8px;margin-top:10px}
+.fb{margin-top:8px;font-weight:600}
+.fb.ok{color:var(--ok)}.fb.bad{color:var(--bad)}
+.score{font-weight:700}
+ol.log{margin:0;padding-left:22px;font-size:15px}
+ol.log li{margin-bottom:4px}
+ol.log li.cur{color:var(--acc);font-weight:600}
+.hide{display:none!important}
+.note{font-size:14px;color:var(--mut);margin-top:8px}
+@media(prefers-reduced-motion:reduce){.actor{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>Polling, interrupts and DMA</h1>
+<p class="sub">Step through three ways to move data between a device and memory, then compare how much CPU time each one costs. Turn on predict mode to choose each next step yourself.</p>
+<div class="top">
+  <div><label for="scn">Scenario</label><select id="scn"></select></div>
+  <label class="chk"><input id="pred" type="checkbox"> Predict mode</label>
+</div>
+<div class="intro" id="intro"></div>
+<div class="layout">
+  <section>
+    <div class="diagram" id="diagram"></div>
+    <div class="cap" id="cap" aria-live="polite"></div>
+    <div class="ask hide" id="ask"><div id="askq"></div><div class="opts" id="opts"></div><div class="fb" id="fb"></div></div>
+    <div class="ctl">
+      <button id="back" type="button">Back</button>
+      <button class="pri" id="step" type="button">Step</button>
+      <button id="play" type="button">Play</button>
+      <button id="reset" type="button">Reset</button>
+      <span class="score" id="score"></span>
+    </div>
+  </section>
+  <aside class="side">
+    <div class="panel"><h2 id="sttitle">State</h2><div class="kv" id="kv"></div></div>
+    <div class="panel"><h2>Steps so far</h2><ol class="log" id="log"></ol></div>
+  </aside>
+</div>
+<h2 style="margin-top:32px">Compare the CPU cost</h2>
+<p>Move a block of data from a device. The device needs some time per byte; each interrupt costs the CPU some time to save state, run the handler and restore.</p>
+<div class="top" style="flex-wrap:wrap">
+<div><label for="nb">Bytes</label><select id="nb"><option>16</option><option>512</option><option selected>4096</option></select></div>
+<div><label for="dt">Device time per byte</label><select id="dt"><option value="1">1 µs</option><option value="4" selected>4 µs</option><option value="20">20 µs</option></select></div>
+<div><label for="ic">Cost of one interrupt</label><select id="ic"><option value="1">1 µs</option><option value="2" selected>2 µs</option><option value="5">5 µs</option></select></div>
+</div>
+<div class="panel"><div class="cmp" id="iocmp"></div><p class="note" id="ionote"></p></div>
+<style>.cmp{display:grid;gap:8px}.cmp div{display:grid;grid-template-columns:150px minmax(0,1fr) 150px;gap:8px;align-items:center;font-size:15px}.cmp i{display:block;height:20px;background:var(--acc);border-radius:3px}@media(max-width:600px){.cmp div{grid-template-columns:minmax(0,1fr)}}</style>
+<script>{const $=id=>document.getElementById(id);function d(){const n=+$('nb').value,t=+$('dt').value,c=+$('ic').value;const rows=[['Polling',n*t,0,'CPU busy-waits the whole transfer'],['Interrupt per byte',n*c,n,n+' interrupts'],['DMA',5+c,1,'5 µs setup + 1 interrupt']];const mx=Math.max(...rows.map(r=>r[1]));$('iocmp').innerHTML=rows.map(r=>`<div><span>${r[0]}</span><i style="width:${Math.max(1,r[1]/mx*100)}%"></i><span>${r[1].toLocaleString()} µs CPU</span></div>`).join('');$('ionote').textContent=`The transfer itself takes ${(n*t).toLocaleString()} µs of device time in every case. What changes is how much of that the CPU spends on it. Interrupt counts: polling 0, interrupt per byte ${n}, DMA 1.`;}['nb','dt','ic'].forEach(i=>$(i).onchange=d);d();}</script>
+</main>
+<script>
+{
+const SCENARIOS = [{"name": "Polling: host writes one byte to a controller", "intro": "The host and a device controller share three registers: <b>status</b> (busy bit, error bit), <b>command</b> (write bit, command-ready bit) and <b>data-out</b>. With polling, the host checks the busy bit in a loop.", "bands": ["Host CPU", "Controller registers", "Device controller"], "startBand": 0, "actors": [{"id": "cpu", "name": "Host CPU", "band": 0}, {"id": "status", "name": "Status register", "band": 1}, {"id": "cmd", "name": "Command register", "band": 1}, {"id": "data", "name": "Data-out register", "band": 1}, {"id": "ctl", "name": "Controller", "band": 2}, {"id": "dev", "name": "Device", "band": 2}], "stateTitle": "Register bits", "state": {"busy": "1 (previous job)", "command-ready": "0", "write bit": "0", "data-out": "-", "error": "0"}, "start": "The host has a byte to write. The controller is still finishing its previous job.", "distract": ["The controller interrupts the host to say it is ready", "The host writes the byte before checking the busy bit"], "steps": [{"label": "The host reads the busy bit over and over until it is clear", "at": ["cpu", "status"], "band": 0, "cap": "This is the <b>busy-wait</b> loop. The CPU does nothing useful while it polls.", "set": {"busy": "0"}}, {"label": "The host sets the write bit and puts the byte in data-out", "at": ["cpu", "cmd", "data"], "band": 1, "cap": "The host fills in the command (write) and the data.", "set": {"write bit": "1", "data-out": "0x41"}}, {"label": "The host sets the command-ready bit", "at": ["cpu", "cmd"], "band": 1, "cap": "Setting <b>command-ready</b> tells the controller a command is waiting.", "set": {"command-ready": "1"}}, {"label": "The controller sees command-ready and sets the busy bit", "at": ["ctl", "status"], "band": 2, "cap": "The controller notices the command and marks itself busy.", "set": {"busy": "1"}}, {"label": "The controller reads the command and the byte and does the I/O", "at": ["ctl", "cmd", "data", "dev"], "band": 2, "cap": "It sees a write, takes 0x41 from data-out and sends it to the device.", "set": {}}, {"label": "The controller clears command-ready, the error bit and the busy bit", "at": ["ctl", "cmd", "status"], "band": 1, "cap": "Clearing the error bit reports success, and clearing busy means the job is done. The host's next poll will see it.", "set": {"command-ready": "0", "busy": "0", "error": "0"}}]}, {"name": "Interrupt-driven I/O: one interrupt per byte", "intro": "Instead of polling, the host starts the device and goes back to other work. The controller interrupts when each byte is done.", "bands": ["Host CPU", "Kernel", "Device controller"], "startBand": 0, "actors": [{"id": "app", "name": "Other work", "band": 0}, {"id": "drv", "name": "Device driver", "band": 1}, {"id": "isr", "name": "Interrupt handler", "band": 1}, {"id": "ctl", "name": "Controller", "band": 2}], "stateTitle": "Transfer", "state": {"Bytes left": "3", "Interrupts so far": "0", "CPU": "free for other work"}, "start": "A process asks to send 3 bytes.", "distract": ["The CPU checks the busy bit in a loop between bytes", "The device copies all 3 bytes to memory without the CPU"], "steps": [{"label": "The driver gives the controller the first byte and the CPU goes back to other work", "at": ["drv", "ctl", "app"], "band": 0, "cap": "No busy-waiting: the CPU runs other processes while the device works.", "set": {}}, {"label": "The controller finishes the byte and raises an interrupt", "at": ["ctl"], "band": 2, "cap": "An <b>interrupt</b> replaces the polling loop.", "set": {"Bytes left": "2", "Interrupts so far": "1", "CPU": "handling interrupt"}}, {"label": "The handler gives the controller the next byte and returns", "at": ["isr", "ctl"], "band": 1, "cap": "Each byte still costs one interrupt: save state, run the handler, restore state.", "set": {"CPU": "free for other work"}}, {"label": "This repeats until the last byte's interrupt, then the driver wakes the process", "at": ["isr", "drv"], "band": 1, "cap": "3 bytes took 3 interrupts. For a 4 KB block that would be 4,096 interrupts, which is why large transfers use DMA.", "set": {"Bytes left": "0", "Interrupts so far": "3"}}]}, {"name": "RTX5: DMA finishes and a semaphore wakes the pitch thread", "intro": "In Lab 9's pitch detector, audio samples arrive from the microphone over I2S. The <b>DMA controller</b> copies them into a buffer with no CPU work. The pitch thread waits on an RTX semaphore that starts at 0.", "bands": ["Threads", "Handler mode (ISR and RTX)", "Hardware"], "startBand": 0, "actors": [{"id": "thr", "name": "Pitch thread", "band": 0}, {"id": "other", "name": "Lower-priority thread", "band": 0}, {"id": "isr", "name": "DMA interrupt handler", "band": 1}, {"id": "rtx", "name": "RTX kernel", "band": 1}, {"id": "dma", "name": "DMA controller", "band": 2}, {"id": "i2s", "name": "I2S microphone", "band": 2}], "stateTitle": "State", "state": {"Semaphore count": "0", "Pitch thread": "RUNNING", "Buffer": "filling", "CPU": "pitch thread"}, "start": "The pitch thread has finished the last buffer and wants the next one.", "distract": ["The pitch thread polls a done flag in a loop", "The interrupt handler runs the pitch algorithm itself", "The DMA controller interrupts the CPU after every sample"], "steps": [{"label": "The thread calls osSemaphoreAcquire(sem, osWaitForever) and blocks", "at": ["thr", "rtx"], "band": 0, "cap": "The count is 0, so RTX puts the thread in the <b>BLOCKED</b> state and runs a lower-priority thread. The pitch thread uses no CPU while it waits.", "set": {"Pitch thread": "BLOCKED (waiting on sem)", "CPU": "lower-priority thread"}}, {"label": "The DMA controller copies samples from I2S into the buffer", "at": ["dma", "i2s", "other"], "band": 2, "cap": "The DMA controller moves the data <b>without the CPU</b>. The lower-priority thread keeps running.", "set": {"Buffer": "full"}}, {"label": "DMA finishes the block and raises one transfer-complete interrupt", "at": ["dma", "isr"], "band": 1, "cap": "One interrupt for the whole block, not one per sample.", "set": {"CPU": "DMA interrupt handler"}}, {"label": "The ISR calls osSemaphoreRelease(sem) and returns quickly", "at": ["isr", "rtx"], "band": 1, "cap": "osSemaphoreRelease is safe to call from an ISR. The handler does no heavy work: it only signals.", "set": {"Semaphore count": "1"}}, {"label": "RTX makes the pitch thread READY and switches to it, since it has higher priority", "at": ["rtx", "thr"], "band": 1, "cap": "The released token goes to the waiting thread (count back to 0). It outranks the interrupted thread, so RTX switches to it as the interrupt returns.", "set": {"Semaphore count": "0", "Pitch thread": "RUNNING", "CPU": "pitch thread"}}, {"label": "osSemaphoreAcquire returns and the thread processes the buffer", "at": "thr", "band": 0, "cap": "The thread computes the pitch from the full buffer, then loops back and waits again.", "set": {"Buffer": "being processed"}}]}];
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const st = { s: 0, i: 0, pred: false, marks: {}, phase: 'ask', order: null };
+let timer = null;
+const sc = () => SCENARIOS[st.s];
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function options(k) {         // correct label + up to 3 labels of later steps, shuffled per step
+  const S = sc().steps, rest = S.slice(k + 1).map(x => x.label).concat(S[k].wrong || [], sc().distract || []);
+  const pool = [...new Set(rest)].filter(x => x !== S[k].label);
+  const r = rng(k * 977 + st.s * 31 + 7);
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  const o = [S[k].label, ...pool.slice(0, 3)];
+  for (let i = o.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; }
+  return o;
+}
+function stateAt(i) { const S = sc(); let v = { ...S.state }; for (let k = 0; k < i; k++) Object.assign(v, S.steps[k].set || {}); return v; }
+function render() {
+  const S = sc(), n = S.steps.length, cur = st.i > 0 ? S.steps[st.i - 1] : null;
+  $('intro').innerHTML = S.intro;
+  const seen = new Set(S.steps.slice(0, st.i).flatMap(x => [].concat(x.at)));
+  const hot = new Set(cur ? [].concat(cur.at) : []);
+  const band = cur ? cur.band : S.startBand;
+  $('diagram').innerHTML = S.bands.map((b, bi) => `<div class="band ${bi === band ? 'on' : ''}"><b>${esc(b)}</b><div class="lane">${S.actors.filter(a => a.band === bi).map(a => `<div class="actor ${hot.has(a.id) ? 'hot' : seen.has(a.id) ? 'seen' : ''}">${esc(a.name)}</div>`).join('')}</div></div>`).join('');
+  $('cap').innerHTML = `<b class="n">${st.i}/${n}</b>${cur ? cur.cap : S.start}`;
+  const v = stateAt(st.i), prev = stateAt(Math.max(0, st.i - 1));
+  $('sttitle').textContent = S.stateTitle || 'State';
+  $('kv').innerHTML = Object.keys(v).map(k => `<span>${esc(k)}</span><span class="${st.i && v[k] !== prev[k] ? 'chg' : ''}">${esc(v[k])}</span>`).join('');
+  $('log').innerHTML = S.steps.slice(0, st.i).map((x, k) => `<li class="${k === st.i - 1 ? 'cur' : ''}">${esc(x.label)}</li>`).join('') || '<span class="note">Press Step to begin.</span>';
+  const p = st.pred;
+  $('step').disabled = st.i >= n || p; $('play').disabled = st.i >= n || p; $('back').disabled = st.i === 0 && st.phase !== 'review';
+  $('play').textContent = timer ? 'Pause' : 'Play';
+  const ms = Object.values(st.marks), right = ms.filter(m => m).length;
+  $('score').textContent = p && ms.length ? `Score: ${right} of ${ms.length}` : '';
+  drawAsk();
+}
+function drawAsk() {
+  const S = sc(), n = S.steps.length, show = st.pred && (st.i < n || st.phase === 'review');
+  $('ask').classList.toggle('hide', !show); if (!show) return;
+  if (st.phase === 'review') {
+    const ok = st.marks[st.i - 1], last = st.i >= n;
+    $('askq').innerHTML = `<div class="fb ${ok ? 'ok' : 'bad'}" style="margin:0">${ok ? '✓ Right.' : '✗ Not quite. The next step was: ' + esc(S.steps[st.i - 1].label) + '.'}</div>`;
+    $('opts').innerHTML = `<button class="pri" id="nextp" type="button">${last ? 'Finish' : 'Next prediction'}</button>`;
+    $('fb').textContent = last ? `Done. You got ${Object.values(st.marks).filter(m => m).length} of ${n} steps right. Press Reset to try again.` : '';
+    $('fb').className = 'fb';
+    return;
+  }
+  $('askq').innerHTML = `<b>Step ${st.i + 1}. Predict:</b> what happens next?`;
+  $('opts').innerHTML = options(st.i).map((o, j) => `<button type="button" data-o="${esc(o)}">${esc(o)}</button>`).join('');
+  $('fb').textContent = '';
+}
+function stepF() { if (st.i < sc().steps.length) { st.i++; render(); } }
+function stop() { if (timer) { clearInterval(timer); timer = null; } }
+function reset() { stop(); st.i = 0; st.marks = {}; st.phase = 'ask'; render(); save(); }
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.o !== undefined) { st.marks[st.i] = b.dataset.o === sc().steps[st.i].label; st.i++; st.phase = 'review'; render(); save(); $('nextp')?.focus(); }
+  else if (b.id === 'nextp') { if (st.i >= sc().steps.length) { $('fb').scrollIntoView({ block: 'center' }); return; } st.phase = 'ask'; render(); $('opts').querySelector('button')?.focus(); }
+});
+$('step').onclick = () => { stop(); stepF(); save(); };
+$('back').onclick = () => { stop(); if (st.i > 0) { st.i--; delete st.marks[st.i]; } st.phase = 'ask'; render(); save(); };
+$('reset').onclick = reset;
+$('play').onclick = () => { if (timer) { stop(); render(); return; } timer = setInterval(() => { stepF(); if (st.i >= sc().steps.length) { stop(); render(); } }, 2200); render(); };
+$('scn').innerHTML = SCENARIOS.map((s, k) => `<option value="${k}">${esc(s.name)}</option>`).join('');
+$('scn').onchange = () => { st.s = +$('scn').value; reset(); };
+$('pred').onchange = () => { st.pred = $('pred').checked; reset(); };
+document.addEventListener('keydown', e => { if (e.target.matches('input,select')) return; if (e.key === 'ArrowRight') { if (!$('step').disabled) stepF(); else $('nextp')?.click(); } if (e.key === 'ArrowLeft' && !$('back').disabled) $('back').click(); });
+const KEY = 'os-sim-io-v1';
+function save() { const d = { s: st.s, i: st.i, pred: st.pred }; try { localStorage.setItem(KEY, JSON.stringify(d)); } catch (e) {} self.claude?.hot?.snapshot?.(() => d); }
+function start(d) {
+  if (!d || d.s === undefined) { try { d = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { d = null; } }
+  if (d && SCENARIOS[d.s]) { st.s = d.s; st.pred = !!d.pred; st.i = st.pred ? 0 : Math.min(d.i | 0, SCENARIOS[d.s].steps.length); }
+  $('scn').value = st.s; $('pred').checked = st.pred; render();
+}
+self.claude?.hot?.ready ? self.claude.hot.ready(start) : start(self.claude?.hot?.data ?? null);
+}
+</script>
+</body>
+</html>

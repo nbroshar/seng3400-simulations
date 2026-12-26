@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Process states and context switches</title>
+<meta name="claude:search" content="An interactive process state simulator for an operating systems course. Students trigger events such as admit, I/O request, I/O completion, timer interrupt, exit and wait, and watch two processes move between New, Ready, Running, Waiting and Terminated while the CPU registers and PCBs update on each context switch.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#1d1f22,#ecece8);--mut:light-dark(#8a9097,#8f948f);--line:light-dark(#d8d8d4,#3a3a37);--plane:light-dark(#f0f0ec,#252523);--acc:light-dark(#c2410c,#fb8b4b);--accbg:light-dark(#fde7da,#4a2a18);--ok:light-dark(#1f7a3a,#6fd08f);--bad:light-dark(#b42318,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0 0 4px}
+h2{font-size:20px;margin:0 0 10px}
+p{margin:0 0 8px;max-width:75ch}
+.sub{color:var(--mut)}
+label{font-size:14px;color:var(--mut);display:block;margin-bottom:4px}
+input,select,button{font:inherit;font-size:16px;color:var(--ink)}
+select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
+button{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-height:44px;cursor:pointer;text-align:left}
+button:hover{border-color:var(--ink)}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;text-align:center}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.top{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}
+.top>div{flex:0 1 auto}
+.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:16px;margin:0;min-height:44px}
+.chk input{width:22px;height:22px}
+.intro{background:var(--plane);border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:16px}
+@media(max-width:860px){.layout{grid-template-columns:minmax(0,1fr)}}
+.diagram{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.band{display:grid;grid-template-columns:120px minmax(0,1fr);border-bottom:1px solid var(--line);min-height:120px}
+.band:last-child{border-bottom:0}
+.band>b{padding:10px;font-size:14px;color:var(--mut);font-weight:600;background:var(--plane);display:flex;align-items:center}
+.band.on>b{color:var(--acc);background:var(--accbg)}
+.lane{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:10px}
+@media(max-width:600px){.band{grid-template-columns:minmax(0,1fr)}.band>b{padding:6px 10px}}
+.actor{border:2px solid var(--mut);color:var(--mut);border-radius:10px;padding:8px 12px;font-weight:600;background:var(--bg);flex:1 1 130px;max-width:220px;text-align:center;font-size:15px;transition:all .3s}
+.actor.hot{border-color:var(--acc);color:var(--acc);background:var(--accbg);box-shadow:0 0 0 4px var(--accbg)}
+.actor.seen{border-color:var(--ink);color:var(--ink)}
+.side{display:grid;gap:12px;align-content:start}
+.panel{background:var(--plane);border-radius:12px;padding:14px}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:4px 10px;font-size:15px}
+.kv span:nth-child(odd){color:var(--mut)}
+.kv span.chg{color:var(--acc);font-weight:700}
+.cap{background:var(--plane);border-radius:10px;padding:12px 14px;margin:12px 0;font-size:17px;min-height:52px}
+.cap .n{color:var(--acc);margin-right:8px;font-weight:700}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ask{border:2px solid var(--acc);border-radius:12px;padding:14px;margin:12px 0}
+.opts{display:grid;gap:8px;margin-top:10px}
+.fb{margin-top:8px;font-weight:600}
+.fb.ok{color:var(--ok)}.fb.bad{color:var(--bad)}
+.score{font-weight:700}
+ol.log{margin:0;padding-left:22px;font-size:15px}
+ol.log li{margin-bottom:4px}
+ol.log li.cur{color:var(--acc);font-weight:600}
+.hide{display:none!important}
+.note{font-size:14px;color:var(--mut);margin-top:8px}
+@media(prefers-reduced-motion:reduce){.actor{transition:none}}
+.sd{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-areas:"new . term" "ready run ." ". wait .";gap:14px;border:1px solid var(--line);border-radius:12px;padding:14px}
+@media(max-width:600px){.sd{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"new term" "ready run" "wait wait"}}
+.stt{border:2px solid var(--mut);border-radius:14px;padding:10px;min-height:96px;background:var(--bg)}
+.stt h3{margin:0 0 6px;font-size:15px;color:var(--mut)}
+.stt.hot{border-color:var(--acc)}.stt.hot h3{color:var(--acc)}
+.tok{display:inline-block;padding:6px 12px;border-radius:999px;border:2px solid var(--ink);font-weight:700;margin:2px}
+.tok.hot{border-color:var(--acc);background:var(--accbg);color:var(--acc)}
+.tok.z{border-style:dashed;color:var(--mut);border-color:var(--mut)}
+.evs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+@media(max-width:600px){.evs{grid-template-columns:minmax(0,1fr)}}
+.evs h3{grid-column:1/-1;margin:6px 0 0;font-size:15px;color:var(--mut)}
+.pcb{border-top:1px solid var(--line);padding:8px 0}
+.pcb:first-child{border-top:0;padding-top:0}
+.pcb b{display:block}
+.goals{list-style:none;margin:0;padding:0;font-size:15px}
+.goals li{padding:3px 0}
+.goals li.ok{color:var(--ok);font-weight:600}
+.warn{color:var(--bad)}
+</style>
+</head>
+<body>
+<main>
+<h1>Process states and context switches</h1>
+<p class="sub">Two processes share one CPU. Make events happen and watch each process move between states. The kernel saves and restores registers in each process's PCB on every context switch.</p>
+<div class="layout" style="margin-top:16px">
+<section>
+  <div class="sd" id="sd"></div>
+  <div class="cap" id="cap" aria-live="polite"></div>
+  <h2 style="margin-top:16px">Make something happen</h2>
+  <div class="evs" id="evs"></div>
+  <div class="ctl" style="margin-top:10px"><button id="undo" type="button">Undo</button><button id="reset" type="button">Reset</button></div>
+</section>
+<aside class="side">
+  <div class="panel"><h2>CPU registers</h2><div class="kv" id="cpu"></div></div>
+  <div class="panel"><h2>PCBs (saved in kernel memory)</h2><div id="pcbs"></div></div>
+  <div class="panel"><h2>Challenges</h2><ul class="goals" id="goals"></ul></div>
+  <div class="panel"><h2>Event log</h2><ol class="log" id="log"></ol></div>
+</aside>
+</div>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const NAMES = { new: 'New', ready: 'Ready', run: 'Running', wait: 'Waiting', term: 'Terminated' };
+const fresh = () => ({
+  P: { A: { st: 'new', pc: 0x1000, sp: 0x7f00, r0: 0, gone: false }, B: { st: 'new', pc: 0x2000, sp: 0x6f00, r0: 0, gone: false } },
+  cpu: null, regs: { pc: '-', sp: '-', r0: '-' }, log: [], cap: 'Both processes have just been created with fork() and are in the New state. Admit them to the ready queue to begin.', hot: null, switches: 0, done: {}, readyQ: []
+});
+let S = fresh(); const hist = [];
+const hex = n => '0x' + n.toString(16).toUpperCase().padStart(4, '0');
+function work(p) { const q = S.P[p]; q.pc += 0x24; q.r0 += 7; S.regs = { pc: hex(q.pc), sp: hex(q.sp), r0: String(q.r0) }; }
+function saveCtx(p) { const q = S.P[p]; return `saved PC ${hex(q.pc)}, SP ${hex(q.sp)}, R0 ${q.r0} into PCB ${p}`; }
+function load(p) { const q = S.P[p]; S.regs = { pc: hex(q.pc), sp: hex(q.sp), r0: String(q.r0) }; return `loaded PC ${hex(q.pc)}, SP ${hex(q.sp)}, R0 ${q.r0} from PCB ${p}`; }
+function dispatch(reason) {
+  const nx = S.readyQ.shift();
+  if (!nx) { S.cpu = null; S.regs = { pc: '-', sp: '-', r0: '-' }; return ' The ready queue is empty, so the CPU idles.'; }
+  S.P[nx].st = 'run'; S.cpu = nx; S.switches++;
+  return ` The scheduler dispatches ${nx}: ${load(nx)}.`;
+}
+const EV = [
+  { id: 'admit', label: p => `Admit ${p}`, ok: p => S.P[p].st === 'new', no: p => `${p} is not New, so there is nothing to admit.`,
+    go: p => { S.P[p].st = 'ready'; S.readyQ.push(p); let c = `${p} is admitted: New → Ready.`; if (!S.cpu) c += dispatch(); return c; } },
+  { id: 'io', label: p => `${p} asks to read from disk`, ok: p => S.P[p].st === 'run', no: p => `Only the running process can make a system call. ${p} is ${NAMES[S.P[p].st]}.`,
+    go: p => { work(p); const s = saveCtx(p); S.P[p].st = 'wait'; S.cpu = null; S.done.wait = 1; return `${p} calls read() and must wait for the disk: Running → Waiting. Context switch: ${s}.` + dispatch(); } },
+  { id: 'iodone', label: p => `Disk finishes ${p}'s read`, ok: p => S.P[p].st === 'wait', no: p => `${p} is not waiting for I/O, so there is no I/O to complete.`,
+    go: p => { S.P[p].st = 'ready'; S.readyQ.push(p); let c = `The disk interrupt handler marks ${p}'s I/O complete: Waiting → Ready. It does not go straight back to Running; it joins the ready queue.`; if (!S.cpu) c += dispatch(); else S.done.overlap = 1; return c; } },
+  { id: 'timer', label: p => `Timer interrupt while ${p} runs`, ok: p => S.P[p].st === 'run', no: p => `The timer interrupts the running process, and ${p} is not running.`,
+    go: p => { work(p); if (!S.readyQ.length) return `The timer fires, but no other process is ready, so ${p} keeps the CPU.`; const s = saveCtx(p); S.P[p].st = 'ready'; S.readyQ.push(p); S.cpu = null; S.done.preempt = 1; return `The timer preempts ${p}: Running → Ready. Context switch: ${s}.` + dispatch(); } },
+  { id: 'exit', label: p => `${p} calls exit()`, ok: p => S.P[p].st === 'run', no: p => `Only the running process can call exit(). ${p} is ${NAMES[S.P[p].st]}.`,
+    go: p => { work(p); S.P[p].st = 'term'; S.cpu = null; return `${p} exits: Running → Terminated. Its PCB stays until the parent calls wait(), so ${p} is now a zombie.` + dispatch(); } },
+  { id: 'wait', label: p => `Parent calls wait() for ${p}`, ok: p => S.P[p].st === 'term' && !S.P[p].gone, no: p => S.P[p].gone ? `${p} has already been reaped.` : `wait() would block the parent until ${p} terminates; ${p} has not terminated yet.`,
+    go: p => { S.P[p].gone = true; if (S.P.A.gone && S.P.B.gone) S.done.reap = 1; return `The parent's wait() collects ${p}'s exit status. The kernel frees PCB ${p}; ${p} is no longer a zombie.`; } },
+];
+const GOALS = [['wait', 'Send a process to Waiting by making it do I/O'], ['overlap', 'Finish a disk read while the other process is using the CPU'], ['preempt', 'Preempt a running process with the timer'], ['reap', 'Terminate both processes and reap them with wait()']];
+function act(id, p) {
+  const e = EV.find(x => x.id === id);
+  hist.push(JSON.stringify(S));
+  if (!e.ok(p)) { hist.pop(); S.cap = `<span class="warn">Not possible: ${esc(e.no(p))}</span>`; S.hot = null; render(); return; }
+  const c = e.go(p); S.cap = esc(c); S.hot = p; S.log.push(c.split('. ')[0].replace(/\.$/, '') + '.'); render(); save();
+}
+function render() {
+  $('sd').innerHTML = Object.keys(NAMES).map(k => {
+    const toks = Object.keys(S.P).filter(p => S.P[p].st === k && !S.P[p].gone);
+    const ord = k === 'ready' ? S.readyQ : toks;
+    return `<div class="stt ${S.hot && S.P[S.hot].st === k ? 'hot' : ''}" style="grid-area:${k}"><h3>${NAMES[k]}${k === 'ready' ? ' queue' : ''}</h3>${ord.map(p => `<span class="tok ${p === S.hot ? 'hot' : ''} ${k === 'term' ? 'z' : ''}">${p}${k === 'term' ? ' (zombie)' : ''}</span>`).join('')}</div>`;
+  }).join('');
+  $('cap').innerHTML = S.cap;
+  $('cpu').innerHTML = `<span>Running</span><span>${S.cpu || 'idle'}</span><span>PC</span><span>${S.regs.pc}</span><span>SP</span><span>${S.regs.sp}</span><span>R0</span><span>${S.regs.r0}</span><span>Context switches</span><span>${S.switches}</span>`;
+  $('pcbs').innerHTML = Object.keys(S.P).map(p => { const q = S.P[p]; return `<div class="pcb"><b>PCB ${p}</b>${q.gone ? '<span class="note">freed</span>' : `<div class="kv"><span>State</span><span>${NAMES[q.st]}</span><span>Saved PC</span><span>${q.st === 'run' ? '(live in CPU)' : hex(q.pc)}</span><span>Saved SP</span><span>${q.st === 'run' ? '(live in CPU)' : hex(q.sp)}</span><span>Saved R0</span><span>${q.st === 'run' ? '(live in CPU)' : q.r0}</span></div>`}</div>`; }).join('');
+  $('evs').innerHTML = ['A', 'B'].map(p => `<h3>Process ${p}</h3>` + EV.map(e => `<button type="button" data-e="${e.id}" data-p="${p}">${esc(e.label(p))}</button>`).join('')).join('');
+  $('goals').innerHTML = GOALS.map(([k, t]) => `<li class="${S.done[k] ? 'ok' : ''}">${S.done[k] ? '✓' : '○'} ${esc(t)}</li>`).join('');
+  $('log').innerHTML = S.log.map(x => `<li>${esc(x)}</li>`).join('') || '<span class="note">Nothing yet.</span>';
+  $('undo').disabled = !hist.length;
+}
+document.addEventListener('click', e => { const b = e.target.closest('button[data-e]'); if (b) act(b.dataset.e, b.dataset.p); });
+$('undo').onclick = () => { if (hist.length) { S = JSON.parse(hist.pop()); render(); save(); } };
+$('reset').onclick = () => { hist.length = 0; S = fresh(); render(); save(); };
+const KEY = 'os-sim-process-states-v1';
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} self.claude?.hot?.snapshot?.(() => S); }
+function start(d) { if (!d || !d.P) { try { d = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { d = null; } } if (d && d.P) S = d; render(); }
+self.claude?.hot?.ready ? self.claude.hot.ready(start) : start(self.claude?.hot?.data ?? null);
+}
+
+</script>
+</body>
+</html>
