@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAID 5 parity and rebuild</title>
+<meta name="claude:search" content="An interactive RAID 5 simulator for an operating systems course. Students update data blocks on a four-disk array and watch the parity change using NewParity = OldData XOR NewData XOR OldParity, then fail a disk, read its blocks from the others and rebuild it bit by bit with XOR.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#1d1f22,#ecece8);--mut:light-dark(#8a9097,#8f948f);--line:light-dark(#d8d8d4,#3a3a37);--plane:light-dark(#f0f0ec,#252523);--acc:light-dark(#c2410c,#fb8b4b);--accbg:light-dark(#fde7da,#4a2a18);--ok:light-dark(#1f7a3a,#6fd08f);--bad:light-dark(#b42318,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0 0 4px}
+h2{font-size:20px;margin:0 0 10px}
+p{margin:0 0 8px;max-width:75ch}
+.sub{color:var(--mut)}
+label{font-size:14px;color:var(--mut);display:block;margin-bottom:4px}
+input,select,button{font:inherit;font-size:16px;color:var(--ink)}
+select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
+button{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-height:44px;cursor:pointer;text-align:left}
+button:hover{border-color:var(--ink)}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;text-align:center}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.top{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}
+.top>div{flex:0 1 auto}
+.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:16px;margin:0;min-height:44px}
+.chk input{width:22px;height:22px}
+.intro{background:var(--plane);border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:16px}
+@media(max-width:860px){.layout{grid-template-columns:minmax(0,1fr)}}
+.diagram{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.band{display:grid;grid-template-columns:120px minmax(0,1fr);border-bottom:1px solid var(--line);min-height:120px}
+.band:last-child{border-bottom:0}
+.band>b{padding:10px;font-size:14px;color:var(--mut);font-weight:600;background:var(--plane);display:flex;align-items:center}
+.band.on>b{color:var(--acc);background:var(--accbg)}
+.lane{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:10px}
+@media(max-width:600px){.band{grid-template-columns:minmax(0,1fr)}.band>b{padding:6px 10px}}
+.actor{border:2px solid var(--mut);color:var(--mut);border-radius:10px;padding:8px 12px;font-weight:600;background:var(--bg);flex:1 1 130px;max-width:220px;text-align:center;font-size:15px;transition:all .3s}
+.actor.hot{border-color:var(--acc);color:var(--acc);background:var(--accbg);box-shadow:0 0 0 4px var(--accbg)}
+.actor.seen{border-color:var(--ink);color:var(--ink)}
+.side{display:grid;gap:12px;align-content:start}
+.panel{background:var(--plane);border-radius:12px;padding:14px}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:4px 10px;font-size:15px}
+.kv span:nth-child(odd){color:var(--mut)}
+.kv span.chg{color:var(--acc);font-weight:700}
+.cap{background:var(--plane);border-radius:10px;padding:12px 14px;margin:12px 0;font-size:17px;min-height:52px}
+.cap .n{color:var(--acc);margin-right:8px;font-weight:700}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ask{border:2px solid var(--acc);border-radius:12px;padding:14px;margin:12px 0}
+.opts{display:grid;gap:8px;margin-top:10px}
+.fb{margin-top:8px;font-weight:600}
+.fb.ok{color:var(--ok)}.fb.bad{color:var(--bad)}
+.score{font-weight:700}
+ol.log{margin:0;padding-left:22px;font-size:15px}
+ol.log li{margin-bottom:4px}
+ol.log li.cur{color:var(--acc);font-weight:600}
+.hide{display:none!important}
+.note{font-size:14px;color:var(--mut);margin-top:8px}
+@media(prefers-reduced-motion:reduce){.actor{transition:none}}
+.withside{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,330px);gap:16px;align-items:start}
+@media(max-width:1000px){.withside{grid-template-columns:minmax(0,1fr)}}
+.explain{background:var(--plane);border-radius:12px;padding:14px 16px;font-size:15px;position:sticky;top:12px}
+@media(max-width:1000px){.explain{position:static}}
+.explain h3{font-size:16px;margin:12px 0 6px}.explain h3:first-child{margin-top:0}
+.explain p{margin:0 0 8px}
+.now{list-style:none;margin:0;padding:0}.now li{padding:6px 0;border-top:1px solid var(--line)}.now li:first-child{border-top:0}
+.try{margin:0;padding-left:20px}.try li{margin-bottom:6px}
+input{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:5px 8px;text-align:left;border-bottom:1px solid var(--line);font-size:15px}
+th{font-size:13px;color:var(--mut);font-weight:500}
+tr.hot td{background:var(--accbg);color:var(--acc);font-weight:700}
+.warn{color:var(--bad)}.okc{color:var(--ok)}
+.cmp{display:grid;gap:6px;margin-top:8px}
+.cmp div{display:grid;grid-template-columns:90px minmax(0,1fr) 110px;gap:8px;align-items:center;font-size:14px}
+.cmp i{display:block;height:18px;background:var(--mut);border-radius:3px}
+.cmp .me i{background:var(--acc)}
+.ask{border:2px solid var(--acc);border-radius:12px;padding:14px;margin:12px 0}
+.ask .row{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+.raid th,.raid td{text-align:center;border:1px solid var(--line);padding:6px}
+.raid td{cursor:pointer;min-width:120px}
+.raid td b{display:block;font-size:15px}
+.raid td .mono{font-size:15px;letter-spacing:1px}
+.raid td small{color:var(--mut)}
+.raid td.par{background:var(--plane)}
+.raid td.par b{color:var(--mut)}
+.raid td.sel{outline:3px solid var(--acc);outline-offset:-3px}
+.raid td.chg{background:var(--accbg)}.raid td.chg b{color:var(--acc)}
+.raid td.dead{background:repeating-linear-gradient(45deg,transparent 0 6px,var(--line) 6px 8px);color:var(--mut)}
+.raid th.dead{color:var(--bad)}
+.xor{display:grid;grid-template-columns:auto repeat(8,28px) auto;gap:3px;align-items:center;margin:8px 0;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px;width:max-content;max-width:100%;overflow-x:auto}
+.xor i{font-style:normal;text-align:center;border:1px solid var(--line);border-radius:3px;padding:2px 0;background:var(--bg)}
+.xor i.one{font-weight:700}
+.xor .res{border-color:var(--acc);color:var(--acc);font-weight:700;background:var(--accbg)}
+.xor span{padding:0 8px;font-size:14px}
+.xor hr{grid-column:1/-1;border:0;border-top:2px solid var(--ink);margin:0}
+.steps{margin:6px 0 0;padding-left:22px}.steps li{margin-bottom:8px}.steps li.cur{border-left:3px solid var(--acc);padding-left:8px}
+</style>
+</head>
+<body>
+<main>
+<h1>RAID 5: striping with distributed parity</h1>
+<p class="sub">Four disks, four stripes. Each stripe has three data blocks and one parity block, and the parity moves to a different disk in each stripe. Update a block and watch the parity change, then fail a disk and rebuild it with XOR.</p>
+<div class="withside" style="margin-top:16px"><div>
+<div class="scroll"><table class="raid" id="grid"></table></div>
+<div class="ctl" id="fails" style="margin-top:10px"></div>
+<div class="top"><label class="chk"><input id="pred" type="checkbox"> Predict mode (type each XOR result before it is shown)</label></div>
+<div class="panel" id="op"></div>
+<div class="ctl" style="margin-top:10px"><button id="reset" type="button">Reset</button></div>
+</div>
+<aside class="explain">
+<h3>What's going on</h3>
+<p><b>Striping</b> spreads data across disks so they work in parallel. RAID 5 adds one <b>parity</b> block per stripe:</p>
+<p class="mono">AP = A1 ⊕ A2 ⊕ A3</p>
+<p>⊕ is XOR, bit by bit: the result bit is 1 when an odd number of the inputs are 1. Because x ⊕ x = 0, any <b>one</b> missing block can be rebuilt by XORing the others in its stripe, for example <span class="mono">C2 = C1 ⊕ CP ⊕ C3</span>.</p>
+<p>The parity rotates across the disks so no single disk handles every parity write (that is RAID 4's bottleneck). The cost is one disk of capacity: here 3 of 4 disks hold data.</p>
+<p>To <b>update</b> one block, the controller doesn't read the whole stripe. It uses <span class="mono">NewParity = OldData ⊕ NewData ⊕ OldParity</span>: 2 reads and 2 writes.</p>
+<h3>Right now</h3>
+<ul class="now" id="now"></ul>
+<h3>Try this</h3>
+<ol class="try"><li>Click A2 and write a new value. Which two blocks change on disk?</li><li>Fail disk 3, then click C2. How is it rebuilt?</li><li>Replace disk 3 and rebuild it. How many XORs did that take?</li><li>Fail two disks. Why is the data lost?</li></ol>
+</aside></div>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const ND = 4, ST = ['A', 'B', 'C', 'D'], PAR = [3, 2, 1, 0];          // parity disk index per stripe (0-based)
+const INIT = [[0b10110010, 0b01101100, 0b11000101], [0b00011111, 0b10100110, 0b01010011], [0b11110000, 0b00110110, 0b10011001], [0b01001101, 0b11100011, 0b00101010]];
+const b8 = n => n.toString(2).padStart(8, '0');
+const name = (s, d) => d === PAR[s] ? ST[s] + 'P' : ST[s] + (d < PAR[s] ? d + 1 : d);
+function fresh() { const g = INIT.map((row, s) => { const cells = []; let k = 0; for (let d = 0; d < ND; d++) cells.push(d === PAR[s] ? 0 : row[k++]); cells[PAR[s]] = cells.reduce((a, v, d) => d === PAR[s] ? a : a ^ v, 0); return cells; }); return { g, failed: [], sel: null, chg: [], op: null, rebuilt: 0 }; }
+let S = fresh();
+function xorGrid(rows, res, label) {   // rows: [label, value]
+  const bits = v => [...b8(v)].map(c => `<i class="${c === '1' ? 'one' : ''}">${c}</i>`).join('');
+  return `<div class="xor">${rows.map(([l, v], k) => `<span>${k ? '⊕ ' : '&nbsp;&nbsp;'}${esc(l)}</span>${bits(v)}<span>${v}</span>`).join('')}<hr><span>= ${esc(label)}</span>${[...b8(res)].map(c => `<i class="res">${c}</i>`).join('')}<span>${res}</span></div>`;
+}
+function askBox(id, label) { return `<div class="ask"><b>Predict ${esc(label)}</b> as 8 bits:<div class="row"><input id="${id}" class="mono" maxlength="8" placeholder="00000000" style="width:10em"><button class="pri" type="button" data-chk="${id}">Check</button></div></div>`; }
+function startWrite(s, d) {
+  const oldD = S.g[s][d], p = PAR[s], oldP = S.g[s][p];
+  let nv; do { nv = Math.floor(Math.random() * 256); } while (nv === oldD);
+  const newP = oldD ^ nv ^ oldP;
+  S.op = { title: `Write a new value to ${name(s, d)}`, k: 1, steps: [
+    `<b>The host writes ${b8(nv)} (${nv}) to ${name(s, d)}</b> on disk ${d + 1}. The parity ${name(s, p)} on disk ${p + 1} must change too, or the stripe could no longer be rebuilt.`,
+    `<b>Read the old data and the old parity</b> (2 reads): ${name(s, d)} = ${b8(oldD)}, ${name(s, p)} = ${b8(oldP)}. The other data blocks in the stripe don't need to be read.`,
+    { html: `<b>Compute the new parity</b> with NewParity = OldData ⊕ NewData ⊕ OldParity. XORing in the old data cancels it out of the parity, and XORing in the new data adds it:` + xorGrid([['old ' + name(s, d), oldD], ['new ' + name(s, d), nv], ['old ' + name(s, p), oldP]], newP, 'new ' + name(s, p)), ask: 'the new parity', want: newP },
+    `<b>Write the new data and the new parity</b> (2 writes). The stripe is consistent again: ${name(s, p)} = ${ST[s]}'s three data blocks XORed together. A small write in RAID 5 costs <b>4 disk operations</b>.`],
+    done: () => { S.g[s][d] = nv; S.g[s][p] = newP; S.chg = [[s, d], [s, p]]; } };
+  S.sel = [s, d];
+}
+function others(s, d) { return [...Array(ND).keys()].filter(x => x !== d).map(x => [name(s, x), S.g[s][x]]); }
+function startRead(s, d) {
+  const o = others(s, d), v = o.reduce((a, x) => a ^ x[1], 0);
+  S.op = { title: `Read ${name(s, d)} while disk ${d + 1} is down`, k: 1, steps: [
+    `<b>${name(s, d)} is on failed disk ${d + 1}</b>, so it can't be read directly. The array is running <b>degraded</b>.`,
+    `<b>Read the other three blocks of stripe ${ST[s]}</b>: ${o.map(x => x[0]).join(', ')}.`,
+    { html: `<b>XOR them together.</b> Every block in a stripe XORs to zero, so the missing one is the XOR of the rest:` + xorGrid(o, v, name(s, d)), ask: name(s, d), want: v },
+    `<b>Done:</b> ${name(s, d)} = ${b8(v)} (${v}), matching what was stored. Reads like this are slower, since one block costs three reads.`], done: () => { S.chg = []; } };
+  S.sel = [s, d];
+}
+function startRebuild() {
+  const d = S.failed[0], steps = [`<b>Disk ${d + 1} is replaced with a blank disk.</b> Each of its blocks is rebuilt from the other three disks, stripe by stripe.`];
+  ST.forEach((st, s) => { const o = others(s, d), v = o.reduce((a, x) => a ^ x[1], 0); steps.push({ html: `<b>Stripe ${st}:</b> ${name(s, d)} = ${o.map(x => x[0]).join(' ⊕ ')}` + xorGrid(o, v, name(s, d)), ask: name(s, d), want: v }); });
+  steps.push(`<b>Rebuild complete.</b> ${ST.length} stripes, ${ST.length} XORs, ${ST.length * 3} reads and ${ST.length} writes. Until now, a second failure would have lost data.`);
+  S.op = { title: `Rebuild disk ${d + 1}`, k: 1, steps, done: () => { S.failed = []; S.chg = ST.map((_, s) => [s, d]); } };
+}
+function render() {
+  const lost = S.failed.length > 1;
+  $('grid').innerHTML = `<thead><tr><th></th>${[...Array(ND).keys()].map(d => `<th class="${S.failed.includes(d) ? 'dead' : ''}">Disk ${d + 1}${S.failed.includes(d) ? ' (failed)' : ''}</th>`).join('')}</tr></thead><tbody>` +
+    ST.map((st, s) => `<tr><th>Stripe ${st}</th>${S.g[s].map((v, d) => { const dead = S.failed.includes(d), sel = S.sel && S.sel[0] === s && S.sel[1] === d, chg = S.chg.some(([a, b]) => a === s && b === d);
+      return `<td data-s="${s}" data-d="${d}" class="${d === PAR[s] ? 'par' : ''} ${dead ? 'dead' : ''} ${sel ? 'sel' : ''} ${chg ? 'chg' : ''}" tabindex="0"><b>${name(s, d)}</b>${dead ? '<span class="mono">????????</span>' : `<span class="mono">${b8(v)}</span><small> = ${v}</small>`}</td>`; }).join('')}</tr>`).join('') + '</tbody>';
+  $('fails').innerHTML = [...Array(ND).keys()].map(d => `<button type="button" data-f="${d}" ${S.failed.includes(d) || lost ? 'disabled' : ''}>Fail disk ${d + 1}</button>`).join('') + (S.failed.length === 1 ? `<button class="pri" type="button" id="rb">Replace disk ${S.failed[0] + 1} and rebuild</button>` : '');
+  const O = S.op;
+  if (lost) $('op').innerHTML = `<b class="warn">Data lost.</b> Disks ${S.failed.map(d => d + 1).join(' and ')} have both failed. Each stripe is now missing two blocks, and one parity block can only rebuild one. RAID 5 survives only a single failure; RAID 6 adds a second parity block to survive two. Press Reset to start again.`;
+  else if (O) {
+    const k = Math.min(O.k, O.steps.length), st = O.steps.slice(0, k), last = st[k - 1], needAsk = $('pred').checked && typeof last === 'object' && !last.answered;
+    $('op').innerHTML = `<h2>${esc(O.title)}</h2><ol class="steps">${st.map((x, i) => { const h = typeof x === 'string' ? x : x.html; const hide = i === k - 1 && needAsk; return `<li class="${i === k - 1 ? 'cur' : ''}">${hide ? h.replace(/<div class="xor">[\s\S]*<\/div>$/, '') + askBox('pa', last.ask) : h}${x.fb ? `<div class="fb ${x.ok ? 'ok' : 'bad'}">${x.fb}</div>` : ''}</li>`; }).join('')}</ol>` +
+      (needAsk ? '' : k < O.steps.length ? `<button class="pri" type="button" id="nx">Next step (${k + 1} of ${O.steps.length})</button>` : `<button class="pri" type="button" id="fin">Done</button>`);
+  } else $('op').innerHTML = S.failed.length ? `<b>Disk ${S.failed[0] + 1} has failed.</b> Click one of its blocks to see how a read is served from the other disks, or replace and rebuild it.` : '<b>Click any data block</b> to write a new value to it, or fail a disk.';
+  const deg = S.failed.length === 1;
+  $('now').innerHTML = `<li><b>Array state:</b> ${lost ? '<span class="warn">failed, data lost</span>' : deg ? `<span class="warn">degraded</span>: disk ${S.failed[0] + 1} is down, and one more failure would lose data` : '<span class="okc">healthy</span>: every stripe can survive one disk failure'}</li><li><b>Capacity:</b> 12 data blocks of 16 total (3 of 4 disks)</li><li><b>Parity check:</b> ${ST.map((st, s) => { const ok = S.g[s].reduce((a, v) => a ^ v, 0) === 0; return `${st} ${ok ? '✓' : '✗'}`; }).join(', ')} (each stripe XORs to 0)</li>`;
+}
+document.addEventListener('click', e => {
+  const td = e.target.closest('td[data-s]'), b = e.target.closest('button');
+  if (td && !S.op && S.failed.length < 2) { const s = +td.dataset.s, d = +td.dataset.d;
+    if (S.failed.includes(d)) startRead(s, d); else if (S.failed.length) { S.op = { title: 'Writes are paused', k: 1, steps: ['This simulator only writes while the array is healthy. Click a block on the failed disk, or rebuild the disk first.'], done: () => {} }; }
+    else if (d === PAR[s]) { S.op = { title: `${name(s, d)} is a parity block`, k: 1, steps: [`The host never writes parity directly. It is computed by the controller whenever a data block in stripe ${ST[s]} changes. Click a data block instead.`], done: () => {} }; }
+    else startWrite(s, d); render(); return; }
+  if (!b) return;
+  if (b.id === 'nx') { S.op.k++; render(); $('nx')?.focus(); }
+  else if (b.id === 'fin') { S.op.done(); S.op = null; S.sel = null; render(); }
+  else if (b.id === 'rb') { startRebuild(); render(); }
+  else if (b.dataset.f !== undefined) { if (S.op) { S.op.done(); S.op = null; } S.failed.push(+b.dataset.f); S.chg = []; S.sel = null; render(); }
+  else if (b.dataset.chk) {
+    const st = S.op.steps[Math.min(S.op.k, S.op.steps.length) - 1], v = ($(b.dataset.chk).value || '').trim();
+    if (!/^[01]{8}$/.test(v)) { alertBox('Type exactly 8 bits, such as 01101001.'); return; }
+    st.answered = true; st.ok = parseInt(v, 2) === st.want; st.fb = st.ok ? '✓ Right.' : `✗ You typed ${v}. The answer is ${b8(st.want)}. Compare your bits with the XOR above, column by column.`; render();
+  }
+});
+function alertBox(m) { const a = document.querySelector('.ask'); if (a) { let f = a.querySelector('.fb'); if (!f) { f = document.createElement('div'); a.appendChild(f); } f.className = 'fb bad'; f.textContent = m; } }
+document.addEventListener('keydown', e => { const td = e.target.closest && e.target.closest('td[data-s]'); if (td && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); td.click(); } if (e.target.id === 'pa' && e.key === 'Enter') document.querySelector('[data-chk]')?.click(); });
+$('reset').onclick = () => { S = fresh(); render(); };
+$('pred').onchange = () => render();
+self.__raid = () => S;
+render();
+}
+
+</script>
+</body>
+</html>

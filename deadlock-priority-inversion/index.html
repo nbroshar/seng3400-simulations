@@ -153,19 +153,20 @@ const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'
 let D;
 function dfresh() {
   const fix = $('ord').checked, p = (a, b) => [['lock', a], ['lock', b], ['work', ''], ['unlock', b], ['unlock', a]];
-  D = { fix, own: { A: null, B: null }, T: [{ n: 'T1', p: p('A', 'B'), pc: 0 }, { n: 'T2', p: fix ? p('A', 'B') : p('B', 'A'), pc: 0 }], cap: fix ? 'Both threads now take A first. Try every order you can think of.' : 'T1 takes A then B. T2 takes B then A. Choose who runs next.' };
+  D = { fix, req: [false, false], own: { A: null, B: null }, T: [{ n: 'T1', p: p('A', 'B'), pc: 0 }, { n: 'T2', p: fix ? p('A', 'B') : p('B', 'A'), pc: 0 }], cap: fix ? 'Both threads now take A first. Try every order you can think of.' : 'T1 takes A then B. T2 takes B then A. Choose who runs next.' };
 }
-const want = k => { const i = D.T[k].p[D.T[k].pc]; return i && i[0] === 'lock' && D.own[i[1]] !== null && D.own[i[1]] !== k ? i[1] : null; };
+const heldBy = k => { const i = D.T[k].p[D.T[k].pc]; return i && i[0] === 'lock' && D.own[i[1]] !== null && D.own[i[1]] !== k ? i[1] : null; };
+const want = k => D.req[k] ? heldBy(k) : null;
 const dead = () => want(0) && want(1);
 function dstep(k) {
   const t = D.T[k], ins = t.p[t.pc]; if (!ins) return;
-  const w = want(k);
-  if (w) { D.cap = dead() ? '<span class="warn"><b>Deadlock.</b> Each thread holds one mutex and waits for the other. Neither can ever continue.</span>' : `<span class="warn">${t.n} waits for ${w}, which ${D.T[D.own[w]].n} holds. ${t.n} is blocked until it is released.</span>`; ddraw(); return; }
-  if (ins[0] === 'lock') { D.own[ins[1]] = k; D.cap = `${t.n} locks ${ins[1]}.`; }
+  const w = heldBy(k);
+  if (w) { D.req[k] = true; D.cap = dead() ? '<span class="warn"><b>Deadlock.</b> Each thread holds one mutex and waits for the other. Neither can ever continue.</span>' : `<span class="warn">${t.n} waits for ${w}, which ${D.T[D.own[w]].n} holds. ${t.n} is blocked until it is released.</span>`; ddraw(); return; }
+  if (ins[0] === 'lock') { D.req[k] = false; D.own[ins[1]] = k; D.cap = `${t.n} locks ${ins[1]}.`; }
   else if (ins[0] === 'unlock') { D.own[ins[1]] = null; D.cap = `${t.n} unlocks ${ins[1]}.`; }
   else D.cap = `${t.n} has both mutexes and does its work.`;
   t.pc++;
-  if (dead()) D.cap += ' <span class="warn"><b>Deadlock:</b> now each thread is waiting for the mutex the other holds.</span>';
+  if ([0, 1].every(j => heldBy(j))) D.cap += ' Each thread now holds one mutex and its next step needs the other one. Deadlock is now unavoidable: run both threads to see it happen.';
   if (D.T.every(x => x.pc >= x.p.length)) D.cap += ' Both threads finished.';
   ddraw();
 }
@@ -185,7 +186,7 @@ function ddraw() {
   [0, 1].forEach(k => { $('g' + (k + 1)).disabled = D.T[k].pc >= D.T[k].p.length || dk; });
   const holds = k => ['A', 'B'].filter(r => D.own[r] === k), nextOf = k => { const i = D.T[k].p[D.T[k].pc]; return !i ? null : i[0] === 'work' ? 'use the shared bus' : i[0] + '(' + i[1] + ')'; };
   $('dnow').innerHTML = [0, 1].map(k => { const t = D.T[k], hd = holds(k), w = want(k), nx = nextOf(k);
-    const s = !nx ? 'Finished. It holds nothing.' : w ? `Holds ${hd.join(' and ') || 'nothing'}. Wants ${w}, but ${D.T[D.own[w]].n} holds it, so ${t.n} is <b>blocked</b> and sleeps until ${w} is unlocked.` : `Holds ${hd.join(' and ') || 'nothing'}. Next it will ${nx}` + (nx.startsWith('lock') ? `, and that mutex is free, so it would succeed.` : '.');
+    const hb = heldBy(k), s = !nx ? 'Finished. It holds nothing.' : !w && hb ? `Holds ${hd.join(' and ') || 'nothing'}. Next it will ${nx}, but ${D.T[D.own[hb]].n} holds ${hb}, so if it runs it will block.` : w ? `Holds ${hd.join(' and ') || 'nothing'}. Wants ${w}, but ${D.T[D.own[w]].n} holds it, so ${t.n} is <b>blocked</b> and sleeps until ${w} is unlocked.` : `Holds ${hd.join(' and ') || 'nothing'}. Next it will ${nx}` + (nx.startsWith('lock') ? `, and that mutex is free, so it would succeed.` : '.');
     return `<li><b>${t.n}:</b> ${s}</li>`; }).join('') + (dk ? `<li class="warn"><b>Why this is permanent:</b> T1 can only continue when T2 unlocks ${want(0)}, and T2 can only continue when T1 unlocks ${want(1)}. Each is waiting for the other, so neither ever unlocks anything. Start over and look for the step where it became unavoidable.</li>` : '');
 }
 $('g1').onclick = () => dstep(0); $('g2').onclick = () => dstep(1);

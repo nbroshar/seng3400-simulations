@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSD writes, garbage collection and wear leveling</title>
+<meta name="claude:search" content="An interactive SSD flash simulator for an operating systems course. Students write and rewrite logical blocks on a tiny NAND drive and watch the flash translation layer place pages, mark old copies invalid, run garbage collection, erase blocks and track write amplification and wear.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#1d1f22,#ecece8);--mut:light-dark(#8a9097,#8f948f);--line:light-dark(#d8d8d4,#3a3a37);--plane:light-dark(#f0f0ec,#252523);--acc:light-dark(#c2410c,#fb8b4b);--accbg:light-dark(#fde7da,#4a2a18);--ok:light-dark(#1f7a3a,#6fd08f);--bad:light-dark(#b42318,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0 0 4px}
+h2{font-size:20px;margin:0 0 10px}
+p{margin:0 0 8px;max-width:75ch}
+.sub{color:var(--mut)}
+label{font-size:14px;color:var(--mut);display:block;margin-bottom:4px}
+input,select,button{font:inherit;font-size:16px;color:var(--ink)}
+select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
+button{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-height:44px;cursor:pointer;text-align:left}
+button:hover{border-color:var(--ink)}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;text-align:center}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.top{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}
+.top>div{flex:0 1 auto}
+.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:16px;margin:0;min-height:44px}
+.chk input{width:22px;height:22px}
+.intro{background:var(--plane);border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:16px}
+@media(max-width:860px){.layout{grid-template-columns:minmax(0,1fr)}}
+.diagram{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.band{display:grid;grid-template-columns:120px minmax(0,1fr);border-bottom:1px solid var(--line);min-height:120px}
+.band:last-child{border-bottom:0}
+.band>b{padding:10px;font-size:14px;color:var(--mut);font-weight:600;background:var(--plane);display:flex;align-items:center}
+.band.on>b{color:var(--acc);background:var(--accbg)}
+.lane{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:10px}
+@media(max-width:600px){.band{grid-template-columns:minmax(0,1fr)}.band>b{padding:6px 10px}}
+.actor{border:2px solid var(--mut);color:var(--mut);border-radius:10px;padding:8px 12px;font-weight:600;background:var(--bg);flex:1 1 130px;max-width:220px;text-align:center;font-size:15px;transition:all .3s}
+.actor.hot{border-color:var(--acc);color:var(--acc);background:var(--accbg);box-shadow:0 0 0 4px var(--accbg)}
+.actor.seen{border-color:var(--ink);color:var(--ink)}
+.side{display:grid;gap:12px;align-content:start}
+.panel{background:var(--plane);border-radius:12px;padding:14px}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:4px 10px;font-size:15px}
+.kv span:nth-child(odd){color:var(--mut)}
+.kv span.chg{color:var(--acc);font-weight:700}
+.cap{background:var(--plane);border-radius:10px;padding:12px 14px;margin:12px 0;font-size:17px;min-height:52px}
+.cap .n{color:var(--acc);margin-right:8px;font-weight:700}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ask{border:2px solid var(--acc);border-radius:12px;padding:14px;margin:12px 0}
+.opts{display:grid;gap:8px;margin-top:10px}
+.fb{margin-top:8px;font-weight:600}
+.fb.ok{color:var(--ok)}.fb.bad{color:var(--bad)}
+.score{font-weight:700}
+ol.log{margin:0;padding-left:22px;font-size:15px}
+ol.log li{margin-bottom:4px}
+ol.log li.cur{color:var(--acc);font-weight:600}
+.hide{display:none!important}
+.note{font-size:14px;color:var(--mut);margin-top:8px}
+@media(prefers-reduced-motion:reduce){.actor{transition:none}}
+.withside{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,330px);gap:16px;align-items:start}
+@media(max-width:1000px){.withside{grid-template-columns:minmax(0,1fr)}}
+.explain{background:var(--plane);border-radius:12px;padding:14px 16px;font-size:15px;position:sticky;top:12px}
+@media(max-width:1000px){.explain{position:static}}
+.explain h3{font-size:16px;margin:12px 0 6px}.explain h3:first-child{margin-top:0}
+.explain p{margin:0 0 8px}
+.now{list-style:none;margin:0;padding:0}.now li{padding:6px 0;border-top:1px solid var(--line)}.now li:first-child{border-top:0}
+.try{margin:0;padding-left:20px}.try li{margin-bottom:6px}
+input{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:5px 8px;text-align:left;border-bottom:1px solid var(--line);font-size:15px}
+th{font-size:13px;color:var(--mut);font-weight:500}
+tr.hot td{background:var(--accbg);color:var(--acc);font-weight:700}
+.warn{color:var(--bad)}.okc{color:var(--ok)}
+.cmp{display:grid;gap:6px;margin-top:8px}
+.cmp div{display:grid;grid-template-columns:90px minmax(0,1fr) 110px;gap:8px;align-items:center;font-size:14px}
+.cmp i{display:block;height:18px;background:var(--mut);border-radius:3px}
+.cmp .me i{background:var(--acc)}
+.ask{border:2px solid var(--acc);border-radius:12px;padding:14px;margin:12px 0}
+.ask .row{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+.blocks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+@media(max-width:700px){.blocks{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.blk{border:2px solid var(--line);border-radius:12px;padding:10px;background:var(--bg)}
+.blk.act{border-color:var(--acc)}
+.blk.gc{border-color:var(--bad);border-style:dashed}
+.blk h3{margin:0 0 6px;font-size:15px;display:flex;justify-content:space-between;gap:6px}
+.blk .wear{height:8px;background:var(--plane);border-radius:4px;margin:6px 0}
+.blk .wear i{display:block;height:8px;background:var(--mut);border-radius:4px}
+.pg{display:block;border-radius:6px;padding:6px 8px;margin:4px 0;font-size:14px;font-weight:600;border:1px solid var(--line);min-height:32px}
+.pg.v{background:var(--plane);color:var(--ink);border-color:var(--ink)}
+.pg.x{background:repeating-linear-gradient(45deg,transparent 0 5px,var(--line) 5px 7px);color:var(--bad);border-color:var(--bad);font-weight:400}
+.pg.f{color:var(--mut);font-weight:400}
+.pg.hot{background:var(--accbg);color:var(--acc);border-color:var(--acc);border-width:2px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;margin-top:8px}.legend span{display:flex;gap:6px;align-items:center}.legend i.pg{width:24px;min-height:16px;padding:0;margin:0}
+.lbas{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px}
+@media(max-width:600px){.lbas{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.lbas button{text-align:center;padding:8px 4px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:12px}
+@media(max-width:700px){.two{grid-template-columns:minmax(0,1fr)}}
+.cap ol{margin:4px 0 0;padding-left:20px}
+.blk button{width:100%;text-align:center;margin-top:6px;font-size:14px;min-height:38px;padding:4px}
+</style>
+</head>
+<body>
+<main>
+<h1>SSD writes, garbage collection and wear leveling</h1>
+<p class="sub">A tiny SSD: 4 erase blocks of 4 pages each, holding 8 logical blocks (LBAs) for the host. Write and rewrite LBAs and watch the controller place pages, mark old copies invalid, garbage-collect and erase blocks.</p>
+<div class="withside" style="margin-top:16px"><div>
+<div class="blocks" id="blocks"></div>
+<div class="legend"><span><i class="pg v"></i>valid data</span><span><i class="pg x"></i>invalid (old copy)</span><span><i class="pg f"></i>free (erased)</span><span><i class="pg v hot"></i>just changed</span></div>
+<div class="cap" id="cap" aria-live="polite"></div>
+<h2 style="margin-top:12px">Host writes</h2>
+<div class="lbas" id="lbas"></div>
+<div class="ctl" style="margin-top:8px"><button id="fill" type="button">Write LBAs 0–7 once</button><button id="hot" type="button">Rewrite LBA 0 five times</button><button id="rnd" type="button">10 random writes</button><button id="undo" type="button">Undo</button><button id="reset" type="button">Reset</button></div>
+<div class="top"><label class="chk"><input id="wl" type="checkbox" checked> Wear leveling (put new data in the least-erased free block)</label></div>
+<div class="two">
+  <div class="panel"><h2>Flash translation layer (FTL)</h2><table id="ftl"></table></div>
+  <div class="panel"><h2>Cost so far</h2><div class="kv" id="stats"></div><p class="note">Timing from the SLC example on slide 58: program a page 51 + 220 µs, read a page 25 + 51 µs, erase a block 500 µs.</p></div>
+</div>
+</div>
+<aside class="explain">
+<h3>What's going on</h3>
+<p>NAND flash has two rules that shape everything: a page can only be <b>programmed once</b> after an erase, and you can only <b>erase a whole block</b> at a time, never a single page.</p>
+<p>So when the host rewrites an LBA, the controller writes the new data to a <b>free page</b> somewhere else, marks the old copy <b>invalid</b>, and updates the <b>FTL</b> table that maps each LBA to its current page.</p>
+<p>Invalid pages waste space. <b>Garbage collection</b> picks a block, copies its still-valid pages elsewhere, then erases it. Those copies are extra writes the host never asked for, which is called <b>write amplification</b>. The spare space (<b>overprovisioning</b>: here 16 pages for 8 LBAs) gives GC room to work.</p>
+<p>Each block survives a limited number of erases. <b>Wear leveling</b> spreads erases evenly so no block wears out early.</p>
+<h3>Right now</h3>
+<ul class="now" id="now"></ul>
+<h3>Try this</h3>
+<ol class="try"><li>Write LBAs 0–7 once. Where did they go, and how many pages are free?</li><li>Rewrite LBA 3. What happened to its old page?</li><li>Rewrite LBA 0 five times. When does garbage collection start, and how much write amplification does it cause?</li><li>Reset, turn wear leveling off, and repeat step 3 a few times. Compare the erase counts.</li></ol>
+</aside></div>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const NB = 4, NP = 4, NL = 8, T = { prog: 271, read: 76, erase: 500 };
+const fresh = () => ({ b: Array.from({ length: NB }, () => ({ p: Array.from({ length: NP }, () => ({ s: 'f' })), e: 0 })), ftl: Array(NL).fill(null), ver: Array(NL).fill(0), act: null, st: { host: 0, nand: 0, copies: 0, erases: 0, us: 0 }, hot: [], gcb: null, msg: ['The drive is empty: every page is erased and free. Click an LBA to write it.'] });
+let S = fresh(); const hist = [];
+const freeIn = b => S.b[b].p.filter(x => x.s === 'f').length, valIn = b => S.b[b].p.filter(x => x.s === 'v').length, invIn = b => S.b[b].p.filter(x => x.s === 'x').length;
+const freeAll = () => S.b.reduce((a, _, i) => a + freeIn(i), 0);
+const wl = () => $('wl').checked;
+function pickErased(excl) {
+  const c = S.b.map((x, i) => i).filter(i => i !== excl && freeIn(i) === NP);
+  if (!c.length) return null;
+  return wl() ? c.reduce((a, b) => S.b[b].e < S.b[a].e ? b : a) : c[0];
+}
+function alloc(excl, why) {
+  if (S.act !== null && S.act !== excl && freeIn(S.act) > 0) return S.act;
+  const nb = pickErased(excl);
+  if (nb !== null) { if (S.act !== null) why.push(`Block ${S.act} is full, so the controller opens erased block ${nb}` + (wl() ? ` (wear leveling picks the free block with the fewest erases: ${S.b[nb].e}).` : ' (the first free block; wear leveling is off).')); S.act = nb; return nb; }
+  const any = S.b.map((x, i) => i).find(i => i !== excl && freeIn(i) > 0);
+  if (any !== undefined) { S.act = any; return any; }
+  return null;
+}
+function victim() {
+  const c = S.b.map((x, i) => i).filter(i => invIn(i) > 0 && freeIn(i) === 0);
+  if (!c.length) return null;
+  return c.reduce((a, b) => (valIn(b) < valIn(a) || (valIn(b) === valIn(a) && (wl() ? S.b[b].e < S.b[a].e : false))) ? b : a);
+}
+function gc(v, why, auto) {
+  why.push(`${auto ? 'Free space is low, so garbage collection starts.' : 'You asked for garbage collection.'} Block ${v} has ${valIn(v)} valid and ${invIn(v)} invalid pages` + (auto ? ` (greedy GC picks the block with the fewest valid pages, so it has the least to copy).` : '.'));
+  const vals = S.b[v].p.map((x, i) => [x, i]).filter(([x]) => x.s === 'v');
+  if (vals.length > freeAll() - freeIn(v)) { why.push(`<span class="warn">Not enough free pages elsewhere to copy ${vals.length} valid pages. GC can't run on this block yet.</span>`); return false; }
+  if (S.act === v) S.act = null;
+  for (const [x, i] of vals) {
+    const d = alloc(v, why), j = S.b[d].p.findIndex(y => y.s === 'f');
+    S.b[d].p[j] = { s: 'v', lba: x.lba, v: x.v }; S.ftl[x.lba] = [d, j]; S.b[v].p[i] = { s: 'x', lba: x.lba, v: x.v };
+    S.st.nand++; S.st.copies++; S.st.us += T.read + T.prog; S.hot.push(`${d}.${j}`);
+    why.push(`Copy LBA ${x.lba} from block ${v} page ${i} to block ${d} page ${j}. The FTL now points LBA ${x.lba} there. (One extra read and program that the host never asked for.)`);
+  }
+  S.b[v].p = S.b[v].p.map(() => ({ s: 'f' })); S.b[v].e++; S.st.erases++; S.st.us += T.erase; S.gcb = v;
+  why.push(`Erase block ${v}: all ${NP} pages become free again. Block ${v} has now been erased ${S.b[v].e} time${S.b[v].e > 1 ? 's' : ''}.`);
+  return true;
+}
+function write(lba, why) {
+  if (freeAll() <= NP) { const v = victim(); if (v !== null) gc(v, why, true); }
+  const d = alloc(null, why);
+  if (d === null) { why.push('<span class="warn">No free page anywhere. Run garbage collection first.</span>'); return; }
+  const j = S.b[d].p.findIndex(y => y.s === 'f'), old = S.ftl[lba];
+  S.ver[lba]++;
+  if (old) { S.b[old[0]].p[old[1]] = { s: 'x', lba, v: S.b[old[0]].p[old[1]].v }; S.hot.push(`${old[0]}.${old[1]}`); }
+  S.b[d].p[j] = { s: 'v', lba, v: S.ver[lba] }; S.ftl[lba] = [d, j]; S.hot.push(`${d}.${j}`);
+  S.st.host++; S.st.nand++; S.st.us += T.prog;
+  why.push(old ? `Host rewrites LBA ${lba}. Flash can't overwrite block ${old[0]} page ${old[1]}, so the controller programs the new version into free block ${d} page ${j}, marks the old page <b>invalid</b>, and updates the FTL: LBA ${lba} → ${d}.${j}.` : `Host writes LBA ${lba} for the first time. The controller programs it into block ${d} page ${j} and records LBA ${lba} → ${d}.${j} in the FTL.`);
+}
+function act(fn) { hist.push(JSON.stringify(S)); S.hot = []; S.gcb = null; const why = []; fn(why); S.msg = why; render(); }
+function render() {
+  const mxE = Math.max(3, ...S.b.map(x => x.e)), v = victim();
+  $('blocks').innerHTML = S.b.map((B, i) => `<div class="blk ${i === S.act ? 'act' : ''} ${i === S.gcb ? 'gc' : ''}"><h3><span>Block ${i}${i === S.act ? ' (writing)' : ''}</span><span class="note">erased ${B.e}×</span></h3><div class="wear" title="erase count"><i style="width:${B.e / mxE * 100}%"></i></div>`
+    + B.p.map((x, j) => `<span class="pg ${x.s} ${S.hot.includes(`${i}.${j}`) ? 'hot' : ''}">${j}: ${x.s === 'f' ? 'free' : x.s === 'v' ? `LBA ${x.lba} (v${x.v})` : `old LBA ${x.lba} (v${x.v})`}</span>`).join('')
+    + `<button type="button" data-gc="${i}" ${invIn(i) ? '' : 'disabled'}>Garbage-collect</button></div>`).join('');
+  $('cap').innerHTML = S.msg.length > 1 ? `<ol>${S.msg.map(m => `<li>${m}</li>`).join('')}</ol>` : S.msg[0];
+  $('lbas').innerHTML = Array.from({ length: NL }, (_, l) => `<button type="button" data-w="${l}">LBA ${l}</button>`).join('');
+  $('ftl').innerHTML = '<thead><tr><th>LBA</th><th>Block.page</th><th>Version</th></tr></thead><tbody>' + S.ftl.map((m, l) => `<tr class="${m && S.hot.includes(m.join('.')) ? 'hot' : ''}"><td>${l}</td><td>${m ? m.join('.') : '-'}</td><td>${S.ver[l] || '-'}</td></tr>`).join('') + '</tbody>';
+  const wa = S.st.host ? (S.st.nand / S.st.host).toFixed(2) : '-';
+  $('stats').innerHTML = `<span>Host writes</span><span>${S.st.host}</span><span>NAND page writes</span><span>${S.st.nand}</span><span>GC copies</span><span>${S.st.copies}</span><span>Write amplification</span><span>${wa}${S.st.host ? ` (${S.st.nand} ÷ ${S.st.host})` : ''}</span><span>Block erases</span><span>${S.st.erases}</span><span>Time spent</span><span>${S.st.us.toLocaleString()} µs</span>`;
+  const fa = freeAll(), inv = S.b.reduce((a, _, i) => a + invIn(i), 0);
+  $('now').innerHTML = `<li><b>Free pages:</b> ${fa} of ${NB * NP}${fa <= NP ? ' (GC will run before the next write)' : ''}</li><li><b>Invalid pages:</b> ${inv}, wasted until their block is erased</li><li><b>Next GC victim:</b> ${v === null ? 'none (no full block with invalid pages)' : `block ${v}, with ${valIn(v)} valid page${valIn(v) === 1 ? '' : 's'} to copy`}</li><li><b>Erase counts:</b> ${S.b.map(x => x.e).join(', ')} (spread ${Math.max(...S.b.map(x => x.e)) - Math.min(...S.b.map(x => x.e))})</li>`;
+  $('undo').disabled = !hist.length;
+}
+document.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.w !== undefined) act(w => write(+b.dataset.w, w));
+  if (b.dataset.gc !== undefined) act(w => { if (S.act === +b.dataset.gc && freeIn(S.act) > 0) S.act = null; gc(+b.dataset.gc, w, false); }); });
+$('fill').onclick = () => act(w => { for (let l = 0; l < NL; l++) write(l, w); });
+$('hot').onclick = () => act(w => { for (let k = 0; k < 5; k++) write(0, w); });
+$('rnd').onclick = () => act(w => { for (let k = 0; k < 10; k++) write(Math.floor(Math.random() * NL), w); });
+$('undo').onclick = () => { if (hist.length) { S = JSON.parse(hist.pop()); render(); } };
+$('reset').onclick = () => { hist.length = 0; S = fresh(); render(); };
+self.__ssd = () => S; self.__write = l => act(w => write(l, w));
+render();
+}
+
+</script>
+</body>
+</html>

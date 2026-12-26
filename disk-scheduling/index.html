@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Disk scheduling</title>
+<meta name="claude:search" content="An interactive disk scheduling simulator for an operating systems course. Students step a disk head through a queue of cylinder requests under FCFS, SSTF, SCAN, C-SCAN, LOOK and C-LOOK, see a chart of the head's path, predict the next request, and compare total head movement.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#1d1f22,#ecece8);--mut:light-dark(#8a9097,#8f948f);--line:light-dark(#d8d8d4,#3a3a37);--plane:light-dark(#f0f0ec,#252523);--acc:light-dark(#c2410c,#fb8b4b);--accbg:light-dark(#fde7da,#4a2a18);--ok:light-dark(#1f7a3a,#6fd08f);--bad:light-dark(#b42318,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0 0 4px}
+h2{font-size:20px;margin:0 0 10px}
+p{margin:0 0 8px;max-width:75ch}
+.sub{color:var(--mut)}
+label{font-size:14px;color:var(--mut);display:block;margin-bottom:4px}
+input,select,button{font:inherit;font-size:16px;color:var(--ink)}
+select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
+button{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-height:44px;cursor:pointer;text-align:left}
+button:hover{border-color:var(--ink)}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;text-align:center}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.top{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}
+.top>div{flex:0 1 auto}
+.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:16px;margin:0;min-height:44px}
+.chk input{width:22px;height:22px}
+.intro{background:var(--plane);border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:16px}
+@media(max-width:860px){.layout{grid-template-columns:minmax(0,1fr)}}
+.diagram{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.band{display:grid;grid-template-columns:120px minmax(0,1fr);border-bottom:1px solid var(--line);min-height:120px}
+.band:last-child{border-bottom:0}
+.band>b{padding:10px;font-size:14px;color:var(--mut);font-weight:600;background:var(--plane);display:flex;align-items:center}
+.band.on>b{color:var(--acc);background:var(--accbg)}
+.lane{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:10px}
+@media(max-width:600px){.band{grid-template-columns:minmax(0,1fr)}.band>b{padding:6px 10px}}
+.actor{border:2px solid var(--mut);color:var(--mut);border-radius:10px;padding:8px 12px;font-weight:600;background:var(--bg);flex:1 1 130px;max-width:220px;text-align:center;font-size:15px;transition:all .3s}
+.actor.hot{border-color:var(--acc);color:var(--acc);background:var(--accbg);box-shadow:0 0 0 4px var(--accbg)}
+.actor.seen{border-color:var(--ink);color:var(--ink)}
+.side{display:grid;gap:12px;align-content:start}
+.panel{background:var(--plane);border-radius:12px;padding:14px}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:4px 10px;font-size:15px}
+.kv span:nth-child(odd){color:var(--mut)}
+.kv span.chg{color:var(--acc);font-weight:700}
+.cap{background:var(--plane);border-radius:10px;padding:12px 14px;margin:12px 0;font-size:17px;min-height:52px}
+.cap .n{color:var(--acc);margin-right:8px;font-weight:700}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ask{border:2px solid var(--acc);border-radius:12px;padding:14px;margin:12px 0}
+.opts{display:grid;gap:8px;margin-top:10px}
+.fb{margin-top:8px;font-weight:600}
+.fb.ok{color:var(--ok)}.fb.bad{color:var(--bad)}
+.score{font-weight:700}
+ol.log{margin:0;padding-left:22px;font-size:15px}
+ol.log li{margin-bottom:4px}
+ol.log li.cur{color:var(--acc);font-weight:600}
+.hide{display:none!important}
+.note{font-size:14px;color:var(--mut);margin-top:8px}
+@media(prefers-reduced-motion:reduce){.actor{transition:none}}
+.withside{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,330px);gap:16px;align-items:start}
+@media(max-width:1000px){.withside{grid-template-columns:minmax(0,1fr)}}
+.explain{background:var(--plane);border-radius:12px;padding:14px 16px;font-size:15px;position:sticky;top:12px}
+@media(max-width:1000px){.explain{position:static}}
+.explain h3{font-size:16px;margin:12px 0 6px}.explain h3:first-child{margin-top:0}
+.explain p{margin:0 0 8px}
+.now{list-style:none;margin:0;padding:0}.now li{padding:6px 0;border-top:1px solid var(--line)}.now li:first-child{border-top:0}
+.try{margin:0;padding-left:20px}.try li{margin-bottom:6px}
+input{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:5px 8px;text-align:left;border-bottom:1px solid var(--line);font-size:15px}
+th{font-size:13px;color:var(--mut);font-weight:500}
+tr.hot td{background:var(--accbg);color:var(--acc);font-weight:700}
+.warn{color:var(--bad)}.okc{color:var(--ok)}
+.cmp{display:grid;gap:6px;margin-top:8px}
+.cmp div{display:grid;grid-template-columns:90px minmax(0,1fr) 110px;gap:8px;align-items:center;font-size:14px}
+.cmp i{display:block;height:18px;background:var(--mut);border-radius:3px}
+.cmp .me i{background:var(--acc)}
+.ask{border:2px solid var(--acc);border-radius:12px;padding:14px;margin:12px 0}
+.ask .row{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+</style>
+</head>
+<body>
+<main>
+<h1>Disk scheduling</h1>
+<p class="sub">The disk arm has a queue of cylinder requests. Choose an algorithm and step the head from request to request. The chart traces the head's path, and the total shows how far the arm had to move.</p>
+<div class="withside" style="margin-top:16px"><div>
+<div class="top" style="flex-wrap:wrap">
+  <div><label for="alg">Algorithm</label><select id="alg"><option>FCFS</option><option selected>SSTF</option><option>SCAN</option><option>C-SCAN</option><option>LOOK</option><option>C-LOOK</option></select></div>
+  <div><label for="dir">Head is moving toward</label><select id="dir"><option value="up" selected>higher cylinders</option><option value="down">lower cylinders</option></select></div>
+  <div><label for="head">Start</label><input id="head" type="number" min="0" max="199" value="50" style="width:6em"></div>
+  <div style="flex:1 1 260px"><label for="q">Request queue (cylinders 0–199, in arrival order)</label><input id="q" type="text" value="82 170 43 140 24 16 190" style="width:100%"></div>
+</div>
+<div class="top" style="margin-top:-6px"><button id="gen" type="button">Random queue</button><label class="chk"><input id="pred" type="checkbox"> Predict mode</label></div>
+<div class="panel"><svg id="chart" role="img" aria-label="Head movement chart" style="width:100%;height:auto;display:block"></svg></div>
+<div class="cap" id="cap" aria-live="polite"></div>
+<div id="ask"></div>
+<div class="ctl"><button id="b" type="button">Back</button><button class="pri" id="f" type="button">Step</button><button id="end" type="button">Run to end</button><button id="r" type="button">Reset</button><span class="score" id="tot"></span></div>
+<div class="panel" style="margin-top:12px"><b>Total head movement for this queue</b><div class="cmp" id="cmp"></div><p class="note">The return trip in C-SCAN (dashed) and the jump back in C-LOOK both count as head movement, as in most textbook totals.</p></div>
+</div>
+<aside class="explain">
+<h3>What's going on</h3>
+<p>A hard disk reads data where the head is. Moving the arm to another cylinder, a <b>seek</b>, is slow, and seek time grows with distance. So the OS reorders pending requests to keep the total distance small.</p>
+<p id="algexp"></p>
+<h3>Right now</h3>
+<ul class="now" id="now"></ul>
+<h3>Try this</h3>
+<ol class="try"><li>Step through SSTF on the starting queue. Which request does it serve first, and why?</li><li>Compare totals in the chart below. Which algorithm moves the least here?</li><li>Switch to SCAN, then flip the direction. Does the total change?</li><li>In SSTF, imagine new requests keep arriving near cylinder 50. What happens to the request at 190?</li></ol>
+</aside></div>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const MAX = 199;
+const EXP = {
+  FCFS: '<b>FCFS</b> serves requests in the order they arrived. It is fair but ignores where the head is, so the arm can swing back and forth.',
+  SSTF: '<b>SSTF</b> (shortest seek time first) always picks the pending request closest to the head. It usually moves less, but a far-away request can <b>starve</b> if closer ones keep arriving.',
+  SCAN: '<b>SCAN</b> (the elevator) sweeps in one direction to the <b>end of the disk</b>, serving requests on the way, then reverses.',
+  'C-SCAN': '<b>C-SCAN</b> sweeps in one direction to the end, then jumps back to the other end and sweeps the same way again. Wait times are more even than SCAN\u2019s.',
+  LOOK: '<b>LOOK</b> is SCAN, but the arm turns around at the last request instead of going all the way to the end.',
+  'C-LOOK': '<b>C-LOOK</b> is C-SCAN, but it jumps from the last request in one direction straight to the farthest request at the other side.'
+};
+function plan(head, reqs, alg, up) {
+  const path = [{ c: head, kind: 'start' }]; let pend = reqs.map((c, i) => ({ c, i })), cur = head;
+  const go = (r, why, extra) => { path.push({ c: r.c, kind: 'req', idx: r.i, why, ...extra }); cur = r.c; pend = pend.filter(x => x !== r); };
+  if (alg === 'FCFS') { while (pend.length) go(pend[0], 'next in arrival order'); return path; }
+  if (alg === 'SSTF') { while (pend.length) { const d = pend.map(x => Math.abs(x.c - cur)), m = Math.min(...d), r = pend[d.indexOf(m)]; go(r, 'closest', { dists: pend.map(x => [x.c, Math.abs(x.c - cur)]) }); } return path; }
+  const side = (dirUp) => pend.filter(x => dirUp ? x.c >= cur : x.c <= cur).sort((a, b) => dirUp ? a.c - b.c : b.c - a.c);
+  const sweep = (dirUp) => { for (const r of side(dirUp)) go(r, dirUp ? 'next on the way up' : 'next on the way down'); };
+  const edge = up ? MAX : 0, far = up ? 0 : MAX;
+  if (alg === 'SCAN' || alg === 'LOOK') {
+    sweep(up);
+    if (pend.length) { if (alg === 'SCAN' && cur !== edge) { path.push({ c: edge, kind: 'edge' }); cur = edge; } sweep(!up); }
+    return path;
+  }
+  sweep(up);
+  if (pend.length) {
+    if (alg === 'C-SCAN') { if (cur !== edge) path.push({ c: edge, kind: 'edge' }); path.push({ c: far, kind: 'jump' }); cur = far; }
+    else { const tgt = pend.slice().sort((a, b) => up ? a.c - b.c : b.c - a.c)[0]; path.push({ c: tgt.c, kind: 'jump', idx: tgt.i, why: 'farthest request on the other side' }); cur = tgt.c; pend = pend.filter(x => x !== tgt); }
+    sweep(up);
+  }
+  return path;
+}
+const total = p => p.slice(1).reduce((a, x, k) => a + Math.abs(x.c - p[k].c), 0);
+self.__plan = (h, r, a, u) => total(plan(h, r, a, u));
+let S = { i: 0, marks: {} };
+const reqs = () => ($('q').value.match(/\d+/g) || []).map(Number).filter(x => x <= MAX).slice(0, 20);
+function draw() {
+  const head = Math.max(0, Math.min(MAX, +$('head').value || 0)), rs = reqs(), alg = $('alg').value, up = $('dir').value === 'up', P = plan(head, rs, alg, up), n = P.length - 1, pr = $('pred').checked;
+  S.i = Math.min(S.i, n);
+  $('dir').disabled = alg === 'FCFS' || alg === 'SSTF';
+  $('algexp').innerHTML = EXP[alg];
+  // chart
+  const svg = $('chart'), W = svg.clientWidth || 700, H = 70 + 34 * Math.max(n, 1), L = 30, R = W - 20, x = c => L + (R - L) * c / MAX, y = k => 50 + 34 * k;
+  let g = `<line x1="${L}" y1="30" x2="${R}" y2="30" stroke="var(--mut)"/>` + [0, 50, 100, 150, 199].map(c => `<text x="${x(c)}" y="20" text-anchor="middle" font-size="12" fill="var(--mut)">${c}</text>`).join('');
+  rs.forEach(c => { const served = P.slice(1, S.i + 1).some(p => p.kind !== 'edge' && p.idx !== undefined && rs[p.idx] === c && p.c === c); g += `<line x1="${x(c)}" y1="26" x2="${x(c)}" y2="34" stroke="${served ? 'var(--mut)' : 'var(--acc)'}" stroke-width="3"/>`; });
+  for (let k = 1; k <= S.i; k++) { const a = P[k - 1], b = P[k], dash = b.kind === 'jump' && alg === 'C-SCAN'; g += `<line x1="${x(a.c)}" y1="${y(k - 1)}" x2="${x(b.c)}" y2="${y(k)}" stroke="${k === S.i ? 'var(--acc)' : 'var(--ink)'}" stroke-width="${k === S.i ? 3 : 2}" ${dash ? 'stroke-dasharray="6 5"' : ''}/>`; }
+  for (let k = 0; k <= S.i; k++) { const p = P[k]; g += `<circle cx="${x(p.c)}" cy="${y(k)}" r="${k === S.i ? 6 : 4}" fill="${k === S.i ? 'var(--acc)' : p.kind === 'req' || (p.kind === 'jump' && p.idx !== undefined) ? 'var(--ink)' : 'var(--mut)'}"/><text x="${x(p.c) + (p.c > 170 ? -10 : 10)}" y="${y(k) + 4}" font-size="13" text-anchor="${p.c > 170 ? 'end' : 'start'}" fill="var(--ink)">${p.c}${p.kind === 'edge' ? ' (end)' : ''}</text>`; }
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = g;
+  // caption
+  const moved = total(P.slice(0, S.i + 1)), cur = P[S.i];
+  let cap;
+  if (S.i === 0) cap = `The head starts at cylinder ${head}${alg !== 'FCFS' && alg !== 'SSTF' ? `, moving toward ${up ? 'higher' : 'lower'} cylinders` : ''}. Orange ticks on the axis are pending requests.`;
+  else { const a = P[S.i - 1], d = Math.abs(cur.c - a.c);
+    cap = cur.kind === 'edge' ? `No more requests ${up ? 'above' : 'below'} the head, but SCAN keeps going to the end of the disk (${cur.c}) before turning around: ${d} cylinders.`
+      : cur.kind === 'jump' && alg === 'C-SCAN' ? `C-SCAN returns to cylinder ${cur.c} without serving anything on the way back, then sweeps ${up ? 'up' : 'down'} again: ${d} cylinders.`
+      : cur.kind === 'jump' ? `C-LOOK jumps straight to ${cur.c}, the farthest pending request on the other side, and serves it: ${d} cylinders.`
+      : alg === 'SSTF' ? `Distances from ${a.c}: ${cur.dists.map(([c, dd]) => `${c} is ${dd} away`).join(', ')}. The closest is <b>${cur.c}</b>, so the head moves ${d} cylinders.`
+      : `The head moves from ${a.c} to <b>${cur.c}</b> (${cur.why}): ${d} cylinders.`; }
+  $('cap').innerHTML = cap + (S.i ? ` <b>Total so far: ${moved}.</b>` : '');
+  const pendNow = rs.filter((c, i) => !P.slice(1, S.i + 1).some(p => p.idx === i));
+  $('now').innerHTML = `<li><b>Head:</b> cylinder ${cur.c}</li><li><b>Still waiting:</b> ${pendNow.length ? pendNow.join(', ') : 'none'}</li><li><b>Head movement so far:</b> ${moved} cylinders</li>` + (S.i >= n ? `<li class="okc"><b>Done.</b> ${alg} moved the arm ${total(P)} cylinders in total.</li>` : '');
+  $('tot').textContent = pr && Object.keys(S.marks).length ? `Score: ${Object.values(S.marks).filter(Boolean).length} of ${Object.keys(S.marks).length}` : '';
+  $('f').disabled = $('end').disabled = S.i >= n || pr; $('b').disabled = S.i === 0;
+  // predict
+  if (pr && S.i < n) {
+    const nx = P[S.i + 1];
+    if (nx.kind === 'edge' || (nx.kind === 'jump' && alg === 'C-SCAN')) $('ask').innerHTML = `<div class="ask"><b>Next move:</b> the head has no more requests in this direction. Where does ${alg} move it?<div class="row">${[[nx.c, `To cylinder ${nx.c}${nx.kind === 'edge' ? ' (the end)' : ''}`], ['x', 'Straight to the nearest remaining request']].map(([v, t]) => `<button type="button" data-v="${v}">${t}</button>`).join('')}</div></div>`;
+    else $('ask').innerHTML = `<div class="ask"><b>Predict:</b> which request does ${alg} serve next? The head is at ${cur.c}.<div class="row">${[...new Set(pendNow)].map(c => `<button type="button" data-v="${c}">${c}</button>`).join('')}</div></div>`;
+  } else $('ask').innerHTML = '';
+  const rows = Object.keys(EXP).map(a => ({ a, v: total(plan(head, rs, a, up)) })), mx = Math.max(...rows.map(r => r.v), 1);
+  $('cmp').innerHTML = rows.map(r => `<div class="${r.a === alg ? 'me' : ''}"><span>${r.a}</span><i style="width:${Math.max(2, r.v / mx * 100)}%"></i><span>${r.v} cylinders</span></div>`).join('') + `<p class="note">SCAN, C-SCAN, LOOK and C-LOOK use the direction set above.</p>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button[data-v]'); if (!b) return;
+  const P = plan(+$('head').value, reqs(), $('alg').value, $('dir').value === 'up'), nx = P[S.i + 1], ok = String(nx.c) === b.dataset.v;
+  S.marks[S.i] = ok; S.i++; draw();
+  $('cap').innerHTML = `<span class="fb ${ok ? 'ok' : 'bad'}">${ok ? '✓ Right.' : '✗ Not quite.'}</span> ` + $('cap').innerHTML;
+});
+$('f').onclick = () => { S.i++; draw(); }; $('b').onclick = () => { if (S.i) { S.i--; delete S.marks[S.i]; } draw(); };
+$('end').onclick = () => { S.i = 999; draw(); }; $('r').onclick = () => { S = { i: 0, marks: {} }; draw(); };
+$('gen').onclick = () => { $('q').value = Array.from({ length: 8 }, () => Math.floor(Math.random() * 200)).join(' '); $('head').value = Math.floor(Math.random() * 200); S = { i: 0, marks: {} }; draw(); };
+['alg', 'dir', 'head', 'q', 'pred'].forEach(id => $(id).addEventListener('change', () => { S = { i: 0, marks: {} }; draw(); }));
+new ResizeObserver(() => draw()).observe($('chart').parentElement);
+draw();
+}
+
+</script>
+</body>
+</html>
