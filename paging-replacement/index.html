@@ -85,6 +85,16 @@ tr.hot td{background:var(--accbg);color:var(--acc);font-weight:700}
 .cmp i{display:block;height:18px;background:var(--mut);border-radius:3px}
 .cmp .me i{background:var(--acc)}
 .warn{color:var(--bad)}
+.steps li.cur{border-left:3px solid var(--acc);padding-left:8px}
+th.hc{color:var(--acc);font-weight:700}
+#why:empty{display:none}
+.bb{display:inline-block;margin:6px 0;max-width:100%;overflow-x:auto}
+.bbrow{display:flex;gap:2px}
+.bbrow i{font-style:normal;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px;width:20px;height:26px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:3px;background:var(--bg)}
+.bbrow i.p{background:var(--accbg);color:var(--acc);font-weight:700;border-color:var(--acc)}
+.bbrow .gap{width:8px;flex:none}
+.bbrow.lab{font-size:13px;margin-top:3px}.bbrow.lab span{text-align:center;color:var(--mut)}.bbrow.lab span:first-child{color:var(--acc)}
+.bbcmp{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.bbcmp .arrow{font-size:22px;color:var(--mut)}.bbcmp p{margin:0}
 </style>
 </head>
 <body>
@@ -101,7 +111,7 @@ tr.hot td{background:var(--accbg);color:var(--acc);font-weight:700}
   <label class="chk"><input id="pred1" type="checkbox"> Predict mode</label>
 </div>
 <div class="pg">
-  <div class="panel"><h2>Steps</h2><ol class="steps" id="tsteps"></ol><div id="ask1"></div></div>
+  <div class="panel"><h2>Steps</h2><ol class="steps" id="tsteps"></ol><div class="ctl" id="tnav"></div><div id="ask1"></div></div>
   <div class="panel"><h2>TLB (4 entries, LRU)</h2><table id="tlb"></table><h2 style="margin-top:14px">Page table</h2><table id="pt"></table></div>
 </div>
 <div class="panel" style="margin-top:12px"><div class="kv" id="eat"></div><div class="note">Effective access time = hit ratio × 100 ns + miss ratio × 200 ns (a miss needs one access for the page table and one for the data; TLB lookup time ignored).</div><button id="tclr" type="button" style="margin-top:8px">Clear TLB and counts</button></div>
@@ -113,8 +123,10 @@ tr.hot td{background:var(--accbg);color:var(--acc);font-weight:700}
   <div><label for="alg">Algorithm</label><select id="alg"><option>FIFO</option><option selected>LRU</option><option>OPT</option></select></div>
   <label class="chk"><input id="pred2" type="checkbox"> Predict mode</label>
 </div>
+<p id="algd"></p>
 <div class="scroll"><table class="grid" id="grid"></table></div>
 <div class="cap" id="rcap" aria-live="polite"></div>
+<div class="panel" id="why" style="margin-top:8px"></div>
 <div id="ask2"></div>
 <div class="ctl"><button id="rb" type="button">Back</button><button class="pri" id="rf" type="button">Step</button><button id="rend" type="button">Run to end</button><button id="rr" type="button">Reset</button><span class="score" id="rscore"></span></div>
 <div class="panel" style="margin-top:12px" id="cmpw"><b>Page faults on this string</b><div class="cmp" id="cmp"></div></div>
@@ -128,6 +140,12 @@ const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'
 const PT = [5, 9, null, 2, 7, 0, null, 3, 11, 6, null, 4, 8, 1, null, 10];   // page -> frame (null = not in memory)
 let tlb = [], hits = 0, miss = 0, last = null, pend = null;
 const bin = (n, w) => n.toString(2).padStart(w, '0');
+const PB = 4;   // 16 pages and 16 frames -> 4-bit page and frame numbers
+const hexs = (n, w) => '0x' + n.toString(16).toUpperCase().padStart(Math.ceil(w / 4), '0');
+function bitbox(hi, lo, hiLabel, loLabel) {
+  const cells = (s, cls) => [...s].map(c => `<i class="${cls}">${c}</i>`).join('');
+  return `<div class="bb"><div class="bbrow">${cells(hi, 'p')}<span class="gap"></span>${cells(lo, 'o')}</div><div class="bbrow lab"><span style="flex:${hi.length}">${hiLabel}</span><span class="gap"></span><span style="flex:${lo.length}">${loLabel}</span></div></div>`;
+}
 function translate(a, size) {
   const p = Math.floor(a / size), d = a % size, ob = Math.log2(size);
   if (p >= PT.length) return { a, p, d, ob, err: `Page ${p} is past the end of the page table (pages 0–${PT.length - 1}). The MMU traps: invalid address.` };
@@ -135,30 +153,47 @@ function translate(a, size) {
   return { a, p, d, ob, hit, f, fault: f === null, phys: f === null ? null : f * size + d };
 }
 function commit(r) {
+  r.tlbBefore = tlb.map(e => ({ ...e })); r.evicted = null;
   if (r.err) return;
   if (r.hit) { hits++; const e = tlb.splice(tlb.findIndex(e => e.p === r.p), 1)[0]; tlb.unshift(e); }
-  else if (!r.fault) { miss++; tlb.unshift({ p: r.p, f: r.f }); if (tlb.length > 4) tlb.pop(); }
-  last = r;
+  else if (!r.fault) { miss++; tlb.unshift({ p: r.p, f: r.f }); if (tlb.length > 4) r.evicted = tlb.pop(); }
+  last = r; r.shown = 1;
+}
+function tsteps(r, size) {
+  const ob = Math.log2(size), S = [];
+  const W = PB + ob, ab = r.a < 2 ** W ? bin(r.a, W) : bin(r.a, r.a.toString(2).length), hiB = ab.slice(0, ab.length - ob), loB = ab.slice(ab.length - ob);
+  S.push({ t: 'Split the address into a page number and an offset', b: `Paging cuts a process's logical memory into equal-size <b>pages</b> and physical memory into <b>frames</b> of the same size (here ${size} bytes). The page size is 2<sup>${ob}</sup>, so the low <b>${ob} bits</b> of the address say where inside the page the byte is (the <b>offset</b>). The bits above them are the <b>page number</b>. This page table has 16 entries, so the page number is ${PB} bits and a logical address is ${PB} + ${ob} = ${W} bits.
+<p style="margin-top:8px">${r.a} in binary (${hexs(r.a, W)}):</p>${bitbox(hiB, loB, `page number: ${hiB}₂ = <b>${r.p}</b>`, `offset: ${loB}₂ = <b>${r.d}</b>`)}
+<p class="note">Same thing in arithmetic: shifting right by ${ob} bits divides by ${size}, so page = ${r.a} ÷ ${size} = ${r.p}; keeping only the low ${ob} bits (AND with ${hexs(size - 1, ob)}) is mod ${size}, so offset = ${r.a} mod ${size} = ${r.d}.</p>` });
+  if (r.err) { S.push({ t: 'Check the page number', b: `<span class="warn">${esc(r.err)}</span>` }); return S; }
+  S.push(r.hit
+    ? { t: 'Look in the TLB: hit', hot: 'tlb', b: `The <b>TLB</b> is a small, fast cache inside the MMU that holds recently used page-table entries. It already has page ${r.p} → frame ${r.f}, so the MMU has the frame number without touching the page table in memory.` }
+    : { t: 'Look in the TLB: miss', b: `The <b>TLB</b> is a small, fast cache inside the MMU that holds recently used page-table entries. ${r.tlbBefore.length ? `It holds pages ${r.tlbBefore.map(e => e.p).join(', ')}, but not page ${r.p}.` : `The TLB is still empty, so page ${r.p} is not there.`} The MMU must read the page table, which is in main memory, and that costs one extra memory access.` });
+  if (!r.hit) {
+    if (r.fault) { S.push({ t: 'Read the page table: invalid entry, page fault', hot: 'pt', b: `<span class="warn">Entry ${r.p} is marked <b>invalid</b>: the page is not in physical memory.</span> The MMU traps to the OS, which (1) checks the access is legal, (2) finds a free frame, (3) reads the page in from disk, (4) updates the page table to valid and (5) restarts the instruction. The restarted access then succeeds. Try a different address to continue.` }); return S; }
+    S.push({ t: 'Read the page table', hot: 'pt', b: `The page-table base register points to this process's page table. Entry ${r.p} is valid and says <b>frame ${r.f}</b>.` });
+    S.push({ t: 'Save the entry in the TLB', hot: 'tlbnew', b: `The MMU copies page ${r.p} → frame ${r.f} into the TLB, so the next access to page ${r.p} will hit. ` + (r.evicted ? `The TLB was full, so it replaced the least recently used entry (page ${r.evicted.p}).` : 'There was a free slot.') });
+  }
+  const fB = bin(r.f, PB), pa = fB + loB;
+  S.push({ t: 'Build the physical address', b: `The offset never changes, because a page and a frame are the same size. The MMU just replaces the ${PB} page-number bits with the ${PB} frame-number bits:
+<div class="bbcmp"><div><p class="note">Logical</p>${bitbox(hiB, loB, `page ${r.p}`, `offset ${r.d}`)}</div><div class="arrow">→</div><div><p class="note">Physical</p>${bitbox(fB, loB, `frame ${fB}₂ = ${r.f}`, `offset ${r.d}`)}</div></div>
+<p>Physical address = ${pa}₂ = ${hexs(r.phys, PB + ob)} = <span class="hl">${r.phys}</span>.</p><p class="note">In arithmetic: frame × page size + offset = ${r.f} × ${size} + ${r.d} = ${r.phys}.</p>` });
+  S.push({ t: 'What this access cost', b: r.hit ? 'One memory access (100 ns) to read the data, because the TLB supplied the frame.' : 'Two memory accesses (200 ns): one to read the page table and one to read the data. This is why a high TLB hit ratio matters.' });
+  return S;
 }
 function tdraw() {
-  const size = +$('psz').value, r = last, ob = Math.log2(size);
-  let s = '';
-  if (r && !pend) {
-    const ab = bin(r.a, Math.max(ob + 4, r.a.toString(2).length));
-    s += `<li>Split the address. Page size ${size} = 2<sup>${ob}</sup>, so the low ${ob} bits are the offset.<div class="bits"><span class="p">${ab.slice(0, ab.length - ob)}</span> ${ab.slice(ab.length - ob)}</div>Page = ${r.a} ÷ ${size} = <span class="hl">${r.p}</span>, offset = ${r.a} mod ${size} = <span class="hl">${r.d}</span>.</li>`;
-    if (r.err) s += `<li class="warn">${esc(r.err)}</li>`;
-    else {
-      s += r.hit ? `<li>Look up page ${r.p} in the TLB: <span class="hl">hit</span>. The frame comes straight from the TLB, so no page-table access is needed.</li>` : `<li>Look up page ${r.p} in the TLB: <span class="hl">miss</span>. Read the page table in memory.</li>`;
-      if (r.fault) s += `<li class="warn">The page table entry for page ${r.p} is marked invalid: the page is not in memory. This is a <b>page fault</b>. The OS must bring the page in from disk, update the page table and restart the instruction.</li>`;
-      else s += (r.hit ? '' : `<li>Page table: page ${r.p} → frame ${r.f}. Copy this entry into the TLB${tlb.length >= 4 ? ', replacing the least recently used entry' : ''}.</li>`) + `<li>Physical address = frame × page size + offset = ${r.f} × ${size} + ${r.d} = <span class="hl">${r.phys}</span>.</li>`;
-    }
-  } else if (!pend) s = '<li class="note">Enter a logical address and press Translate.</li>';
+  const size = +$('psz').value, r = last;
+  let s = '', S = r && !pend ? tsteps(r, size) : [], k = r ? Math.min(r.shown || 1, S.length) : 0, hot = S.slice(0, k).map(x => x.hot);
+  if (r && !pend) s = S.slice(0, k).map((x, i) => `<li class="${i === k - 1 ? 'cur' : ''}"><b>${x.t}.</b> ${x.b}</li>`).join('');
+  else if (!pend) s = '<li class="note">Enter a logical address and press Translate.</li>';
   $('tsteps').innerHTML = s;
+  $('tnav').innerHTML = r && !pend && k < S.length ? `<button class="pri" type="button" id="tnext">Next step (${k + 1} of ${S.length})</button> <button type="button" id="tall">Show all steps</button>` : '';
   $('ask1').innerHTML = pend ? `<div class="ask"><b>Predict for address ${pend.a} (page size ${size}):</b><div class="row"><div><label for="ap">Page number</label><input id="ap" type="number"></div><div><label for="ad">Offset</label><input id="ad" type="number"></div><div><label for="aph">Physical address (or -1 for a page fault)</label><input id="aph" type="number"></div><button class="pri" id="achk" type="button">Check</button></div></div>` : (last && last.chk ? `<div class="fb">${last.chk}</div>` : '');
-  $('tlb').innerHTML = '<thead><tr><th>Page</th><th>Frame</th></tr></thead><tbody>' + (tlb.map(e => `<tr class="${r && !pend && r.hit && e.p === r.p ? 'hot' : ''}"><td>${e.p}</td><td>${e.f}</td></tr>`).join('') || '<tr><td colspan="2" class="note">empty</td></tr>') + '</tbody>';
-  $('pt').innerHTML = '<thead><tr><th>Page</th><th>Frame</th><th>Valid</th></tr></thead><tbody>' + PT.map((f, p) => `<tr class="${r && !pend && !r.err && !r.hit && p === r.p ? 'hot' : ''}"><td>${p}</td><td>${f === null ? '-' : f}</td><td>${f === null ? 'i' : 'v'}</td></tr>`).join('') + '</tbody>';
+  const showT = r && !pend && !hot.includes('tlbnew') && !r.hit ? r.tlbBefore : tlb;
+  $('tlb').innerHTML = '<thead><tr><th>Page</th><th>Frame</th></tr></thead><tbody>' + (showT.map(e => `<tr class="${r && !pend && ((r.hit && hot.includes('tlb')) || hot.includes('tlbnew')) && e.p === r.p ? 'hot' : ''}"><td>${e.p}</td><td>${e.f}</td></tr>`).join('') || '<tr><td colspan="2" class="note">empty</td></tr>') + '</tbody>';
+  $('pt').innerHTML = '<thead><tr><th>Page</th><th>Frame</th><th>Valid</th></tr></thead><tbody>' + PT.map((f, p) => `<tr class="${r && !pend && hot.includes('pt') && p === r.p ? 'hot' : ''}"><td>${p}</td><td>${f === null ? '-' : f}</td><td>${f === null ? 'i' : 'v'}</td></tr>`).join('') + '</tbody>';
   const n = hits + miss, h = n ? hits / n : 0;
-  $('eat').innerHTML = `<span>TLB hits / misses</span><span>${hits} / ${miss}</span><span>Hit ratio</span><span>${n ? (h * 100).toFixed(0) + '%' : '-'}</span><span>Effective access time</span><span>${n ? (h * 100 + (1 - h) * 200).toFixed(1) + ' ns' : '-'}</span>`;
+  $('eat').innerHTML = `<span>TLB hits / misses</span><span>${hits} / ${miss}</span><span>Hit ratio</span><span>${n ? (h * 100).toFixed(0) + '%' : '-'}</span><span>Effective access time</span><span>${n ? `${h.toFixed(2)} × 100 + ${(1 - h).toFixed(2)} × 200 = ${(h * 100 + (1 - h) * 200).toFixed(1)} ns` : '-'}</span>`;
 }
 function go() {
   const a = parseInt($('addr').value); if (isNaN(a) || a < 0) return;
@@ -167,10 +202,12 @@ function go() {
   commit(r); tdraw();
 }
 document.addEventListener('click', e => {
+  if (e.target.id === 'tnext' && last) { last.shown++; tdraw(); $('tnext')?.focus(); return; }
+  if (e.target.id === 'tall' && last) { last.shown = 99; tdraw(); return; }
   if (e.target.id !== 'achk' || !pend) return;
   const r = pend, v = id => parseInt($(id).value), want = r.err || r.fault ? -1 : r.phys;
   const res = [['page', v('ap') === r.p, r.p], ['offset', v('ad') === r.d, r.d], ['physical address', v('aph') === want, want === -1 ? 'page fault' : want]];
-  pend = null; commit(r);
+  pend = null; commit(r); r.shown = 99;
   last.chk = res.map(([k, ok, w]) => `<span class="${ok ? 'fb ok' : 'fb bad'}" style="display:block">${ok ? '✓' : '✗'} ${k}: ${ok ? 'right' : 'it is ' + w}</span>`).join('');
   tdraw();
 });
@@ -182,9 +219,11 @@ $('pred1').onchange = () => { pend = null; tdraw(); };
 $('tclr').onclick = () => { tlb = []; hits = miss = 0; last = pend = null; tdraw(); };
 /* ---- Part 2 ---- */
 function replace(refs, nf, alg) {
-  let fr = [], order = [], lastUse = {}, out = [];
+  let fr = [], order = [], lastUse = {}, loadT = {}, out = [];
   refs.forEach((p, i) => {
     let ev = null, hit = fr.includes(p);
+    const nxt = q => { const j = refs.indexOf(q, i + 1); return j < 0 ? Infinity : j; };
+    const info = fr.map(q => ({ p: q, loaded: loadT[q], used: lastUse[q], next: nxt(q) }));
     if (hit) { lastUse[p] = i; }
     else {
       if (fr.length < nf) { fr.push(p); }
@@ -192,16 +231,26 @@ function replace(refs, nf, alg) {
         let v;
         if (alg === 'FIFO') v = order[0];
         else if (alg === 'LRU') v = fr.reduce((a, b) => lastUse[a] <= lastUse[b] ? a : b);
-        else { const nxt = q => { const j = refs.indexOf(q, i + 1); return j < 0 ? Infinity : j; }; v = fr.reduce((a, b) => nxt(a) >= nxt(b) ? a : b); }
+        else v = fr.reduce((a, b) => nxt(a) >= nxt(b) ? a : b);
         ev = v; fr[fr.indexOf(v)] = p; order = order.filter(x => x !== v);
       }
-      order.push(p); lastUse[p] = i;
+      order.push(p); lastUse[p] = i; loadT[p] = i;
     }
-    out.push({ p, hit, ev, fr: fr.slice() });
+    out.push({ p, hit, ev, fr: fr.slice(), info });
   });
   return { out, faults: out.filter(x => !x.hit).length };
 }
 self.__replace = replace;
+const ALGD = { FIFO: '<b>FIFO</b> evicts the page that has been in memory the longest, no matter how often it is used. Think of the frames as a queue: new pages join the back, victims leave from the front.', LRU: '<b>LRU</b> (least recently used) evicts the page whose last use is furthest in the past. It bets that the recent past predicts the near future.', OPT: '<b>OPT</b> (optimal) evicts the page that will not be needed for the longest time. It needs to know the future, so no real OS can run it, but it gives the lowest possible fault count to compare against.' };
+function whyTable(sim, j, alg, rs) {
+  if (j < 0) return '';
+  const o = sim.out[j];
+  if (o.hit) return `<p class="note">Page ${o.p} was already in a frame, so nothing moves. ${alg === 'LRU' ? `LRU does record that page ${o.p} was just used (time ${j}), which protects it from being evicted soon.` : alg === 'FIFO' ? 'FIFO does not care about the hit: page ' + o.p + ' keeps its old place in the queue.' : ''}</p>`;
+  if (o.ev === null) return `<p class="note">There was an empty frame, so page ${o.p} goes there without evicting anything. Every algorithm behaves the same until the frames are full.</p>`;
+  const col = { FIFO: 'loaded', LRU: 'used', OPT: 'next' }[alg], f = v => v === Infinity ? 'never' : v === undefined ? '-' : v;
+  const rule = { FIFO: 'smallest "loaded at" (oldest arrival)', LRU: 'smallest "last used at" (least recent)', OPT: 'largest "next used at" (needed furthest in the future)' }[alg];
+  return `<p><b>How ${alg} chose the victim at time ${j}</b> (reference to page ${o.p}). ${alg} looks at the pages in memory and evicts the one with the ${rule}:</p><table><thead><tr><th>Page in memory</th><th class="${col === 'loaded' ? 'hc' : ''}">Loaded at</th><th class="${col === 'used' ? 'hc' : ''}">Last used at</th><th class="${col === 'next' ? 'hc' : ''}">Next used at</th></tr></thead><tbody>` + o.info.map(x => `<tr class="${x.p === o.ev ? 'hot' : ''}"><td>${x.p}${x.p === o.ev ? ' (evicted)' : ''}</td><td>${f(x.loaded)}</td><td>${f(x.used)}</td><td>${f(x.next)}</td></tr>`).join('') + '</tbody></table><p class="note">Times count references from 0. The highlighted column is the one ' + alg + ' uses; the other two are shown for comparison.</p>';
+}
 let R = { i: 0, marks: {}, phase: 'ask' };
 const refs = () => ($('refs').value.match(/\d+/g) || []).map(Number).slice(0, 30);
 function why(o, alg, i, rs) {
@@ -219,6 +268,8 @@ function rdraw() {
   $('grid').innerHTML = h;
   const fsofar = sim.out.slice(0, R.i).filter(x => !x.hit).length;
   $('rcap').innerHTML = R.i ? esc(why(sim.out[R.i - 1], alg, R.i - 1, rs)) + ` <b>Faults so far: ${fsofar}.</b>` : `${alg} with ${nf} frame${nf > 1 ? 's' : ''}, all empty at the start. Step through the reference string.`;
+  $('why').innerHTML = whyTable(sim, R.i - 1, alg, rs);
+  $('algd').innerHTML = ALGD[alg];
   const ms = Object.values(R.marks);
   $('rscore').textContent = pr && ms.length ? `Score: ${ms.filter(Boolean).length} of ${ms.length}` : '';
   $('rf').disabled = $('rend').disabled = R.i >= n || pr; $('rb').disabled = R.i === 0;
