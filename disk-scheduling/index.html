@@ -144,6 +144,8 @@ function plan(head, reqs, alg, up) {
   }
   return path;
 }
+// SSTF: the different cylinders that are equally close at this step (at most one on each side of the head)
+const ties = x => { const m = Math.min(...x.dists.map(y => y[1])); return [...new Set(x.dists.filter(y => y[1] === m).map(y => y[0]))]; };
 const total = p => p.slice(1).reduce((a, x, k) => a + Math.abs(x.c - p[k].c), 0);
 self.__plan = (h, r, a, u) => total(plan(h, r, a, u));
 let S = { i: 0, marks: {} };
@@ -165,10 +167,10 @@ function draw() {
   let cap;
   if (S.i === 0) cap = `The head starts at cylinder ${head}${alg !== 'FCFS' && alg !== 'SSTF' ? `, moving toward ${up ? 'higher' : 'lower'} cylinders` : ''}. Orange ticks on the axis are pending requests.`;
   else { const a = P[S.i - 1], d = Math.abs(cur.c - a.c);
-    cap = cur.kind === 'edge' ? `No more requests ${up ? 'above' : 'below'} the head, but SCAN keeps going to the end of the disk (${cur.c}) before turning around: ${d} cylinders.`
+    cap = cur.kind === 'edge' ? `No more requests ${up ? 'above' : 'below'} the head, but ${alg} keeps going to the end of the disk (${cur.c}) before ${alg === 'C-SCAN' ? 'jumping back to the other end' : 'turning around'}: ${d} cylinders.`
       : cur.kind === 'jump' && alg === 'C-SCAN' ? `C-SCAN returns to cylinder ${cur.c} without serving anything on the way back, then sweeps ${up ? 'up' : 'down'} again: ${d} cylinders.`
       : cur.kind === 'jump' ? `C-LOOK jumps straight to ${cur.c}, the farthest pending request on the other side, and serves it: ${d} cylinders.`
-      : alg === 'SSTF' ? `Distances from ${a.c}: ${cur.dists.map(([c, dd]) => `${c} is ${dd} away`).join(', ')}. The closest is <b>${cur.c}</b>, so the head moves ${d} cylinders.`
+      : alg === 'SSTF' ? `Distances from ${a.c}: ${cur.dists.map(([c, dd]) => `${c} is ${dd} away`).join(', ')}. ${ties(cur).length > 1 ? `${ties(cur).join(' and ')} are equally close, so either is a correct choice. This simulator serves the one that arrived first, <b>${cur.c}</b>` : `The closest is <b>${cur.c}</b>`}, so the head moves ${d} cylinders.`
       : `The head moves from ${a.c} to <b>${cur.c}</b> (${cur.why}): ${d} cylinders.`; }
   $('cap').innerHTML = cap + (S.i ? ` <b>Total so far: ${moved}.</b>` : '');
   const pendNow = rs.filter((c, i) => !P.slice(1, S.i + 1).some(p => p.idx === i));
@@ -186,7 +188,7 @@ function draw() {
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('button[data-v]'); if (!b) return;
-  const P = plan(+$('head').value, reqs(), $('alg').value, $('dir').value === 'up'), nx = P[S.i + 1], ok = String(nx.c) === b.dataset.v;
+  const P = plan(+$('head').value, reqs(), $('alg').value, $('dir').value === 'up'), nx = P[S.i + 1], ok = nx.dists ? ties(nx).includes(+b.dataset.v) : String(nx.c) === b.dataset.v;
   S.marks[S.i] = ok; S.i++; draw();
   $('cap').innerHTML = `<span class="fb ${ok ? 'ok' : 'bad'}">${ok ? '✓ Right.' : '✗ Not quite.'}</span> ` + $('cap').innerHTML;
 });

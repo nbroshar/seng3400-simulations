@@ -121,7 +121,7 @@ tr.hot td{background:var(--accbg);color:var(--acc);font-weight:700}
 <h3>Right now</h3>
 <ul class="now" id="now"></ul>
 <h3>Try this</h3>
-<ol class="try"><li>Click A2 and write a new value. Which two blocks change on disk?</li><li>Fail disk 3, then click C2. How is it rebuilt?</li><li>Replace disk 3 and rebuild it. How many XORs did that take?</li><li>Fail two disks. Why is the data lost?</li></ol>
+<ol class="try"><li>Click A2 and write a new value. Which two blocks change on disk?</li><li>Fail disk 3, then click C2. How is it rebuilt?</li><li>Replace disk 3 and rebuild it. How many XORs did that take?</li><li>Fail two disks. Why is the data lost?</li><li>Reset, fail disk 3 and start the rebuild, but fail another disk before it finishes. Which stripes can't be recovered?</li></ol>
 </aside></div>
 </main>
 
@@ -133,7 +133,7 @@ const ND = 4, ST = ['A', 'B', 'C', 'D'], PAR = [3, 2, 1, 0];          // parity 
 const INIT = [[0b10110010, 0b01101100, 0b11000101], [0b00011111, 0b10100110, 0b01010011], [0b11110000, 0b00110110, 0b10011001], [0b01001101, 0b11100011, 0b00101010]];
 const b8 = n => n.toString(2).padStart(8, '0');
 const name = (s, d) => d === PAR[s] ? ST[s] + 'P' : ST[s] + (d < PAR[s] ? d + 1 : d);
-function fresh() { const g = INIT.map((row, s) => { const cells = []; let k = 0; for (let d = 0; d < ND; d++) cells.push(d === PAR[s] ? 0 : row[k++]); cells[PAR[s]] = cells.reduce((a, v, d) => d === PAR[s] ? a : a ^ v, 0); return cells; }); return { g, failed: [], sel: null, chg: [], op: null, rebuilt: 0 }; }
+function fresh() { const g = INIT.map((row, s) => { const cells = []; let k = 0; for (let d = 0; d < ND; d++) cells.push(d === PAR[s] ? 0 : row[k++]); cells[PAR[s]] = cells.reduce((a, v, d) => d === PAR[s] ? a : a ^ v, 0); return cells; }); return { g, failed: [], sel: null, chg: [], op: null, rebuilt: 0 }; }   // rebuilt: stripes already restored when a second disk failed mid-rebuild
 let S = fresh();
 function xorGrid(rows, res, label) {   // rows: [label, value]
   const bits = v => [...b8(v)].map(c => `<i class="${c === '1' ? 'one' : ''}">${c}</i>`).join('');
@@ -166,23 +166,36 @@ function startRebuild() {
   const d = S.failed[0], steps = [`<b>Disk ${d + 1} is replaced with a blank disk.</b> Each of its blocks is rebuilt from the other three disks, stripe by stripe.`];
   ST.forEach((st, s) => { const o = others(s, d), v = o.reduce((a, x) => a ^ x[1], 0); steps.push({ html: `<b>Stripe ${st}:</b> ${name(s, d)} = ${o.map(x => x[0]).join(' ⊕ ')}` + xorGrid(o, v, name(s, d)), ask: name(s, d), want: v }); });
   steps.push(`<b>Rebuild complete.</b> ${ST.length} stripes, ${ST.length} XORs, ${ST.length * 3} reads and ${ST.length} writes. Until now, a second failure would have lost data.`);
-  S.op = { title: `Rebuild disk ${d + 1}`, k: 1, steps, done: () => { S.failed = []; S.chg = ST.map((_, s) => [s, d]); } };
+  S.op = { title: `Rebuild disk ${d + 1}`, k: 1, steps, rebuild: true, done: () => { S.failed = []; S.chg = ST.map((_, s) => [s, d]); } };
+}
+// Stripes restored so far on the disk being rebuilt. Step 1 is the intro, and an unanswered prediction doesn't count yet.
+function rebuiltCount() {
+  const O = S.op;
+  if (!O || !O.rebuild) return S.rebuilt;
+  const k = Math.min(O.k, O.steps.length), last = O.steps[k - 1], waiting = $('pred').checked && typeof last === 'object' && !last.answered;
+  return Math.min(ST.length, k - 1 - (waiting ? 1 : 0));
+}
+function lostText() {
+  const [a, b] = S.failed, end = 'RAID 5 survives only a single failure; RAID 6 adds a second parity block to survive two. Press Reset to start again.';
+  if (!S.midRebuild) return `<b class="warn">Data lost.</b> Disks ${a + 1} and ${b + 1} have both failed. Each stripe is now missing two blocks, and one parity block can only rebuild one. ${end}`;
+  const done = ST.slice(0, S.rebuilt), left = ST.slice(S.rebuilt), list = x => (x.length > 1 ? 'Stripes ' : 'Stripe ') + x.join(', ');
+  return `<b class="warn">Data lost.</b> Disk ${b + 1} failed before disk ${a + 1} was fully rebuilt. ${list(left)} ${left.length > 1 ? 'are' : 'is'} missing two blocks${left.length > 1 ? ' each' : ''}, and one parity block can only rebuild one. ${done.length ? `${list(done)} had already been rebuilt, so ${done.length > 1 ? 'they are' : 'it is'} missing only one block, but the array as a whole has lost data. ` : ''}${end}`;
 }
 function render() {
-  const lost = S.failed.length > 1;
+  const lost = S.failed.length > 1, restored = rebuiltCount();
   $('grid').innerHTML = `<thead><tr><th></th>${[...Array(ND).keys()].map(d => `<th class="${S.failed.includes(d) ? 'dead' : ''}">Disk ${d + 1}${S.failed.includes(d) ? ' (failed)' : ''}</th>`).join('')}</tr></thead><tbody>` +
-    ST.map((st, s) => `<tr><th>Stripe ${st}</th>${S.g[s].map((v, d) => { const dead = S.failed.includes(d), sel = S.sel && S.sel[0] === s && S.sel[1] === d, chg = S.chg.some(([a, b]) => a === s && b === d);
+    ST.map((st, s) => `<tr><th>Stripe ${st}</th>${S.g[s].map((v, d) => { const dead = S.failed.includes(d) && !(d === S.failed[0] && s < restored), sel = S.sel && S.sel[0] === s && S.sel[1] === d, chg = S.chg.some(([a, b]) => a === s && b === d);
       return `<td data-s="${s}" data-d="${d}" class="${d === PAR[s] ? 'par' : ''} ${dead ? 'dead' : ''} ${sel ? 'sel' : ''} ${chg ? 'chg' : ''}" tabindex="0"><b>${name(s, d)}</b>${dead ? '<span class="mono">????????</span>' : `<span class="mono">${b8(v)}</span><small> = ${v}</small>`}</td>`; }).join('')}</tr>`).join('') + '</tbody>';
   $('fails').innerHTML = [...Array(ND).keys()].map(d => `<button type="button" data-f="${d}" ${S.failed.includes(d) || lost ? 'disabled' : ''}>Fail disk ${d + 1}</button>`).join('') + (S.failed.length === 1 ? `<button class="pri" type="button" id="rb">Replace disk ${S.failed[0] + 1} and rebuild</button>` : '');
   const O = S.op;
-  if (lost) $('op').innerHTML = `<b class="warn">Data lost.</b> Disks ${S.failed.map(d => d + 1).join(' and ')} have both failed. Each stripe is now missing two blocks, and one parity block can only rebuild one. RAID 5 survives only a single failure; RAID 6 adds a second parity block to survive two. Press Reset to start again.`;
+  if (lost) $('op').innerHTML = lostText();
   else if (O) {
     const k = Math.min(O.k, O.steps.length), st = O.steps.slice(0, k), last = st[k - 1], needAsk = $('pred').checked && typeof last === 'object' && !last.answered;
     $('op').innerHTML = `<h2>${esc(O.title)}</h2><ol class="steps">${st.map((x, i) => { const h = typeof x === 'string' ? x : x.html; const hide = i === k - 1 && needAsk; return `<li class="${i === k - 1 ? 'cur' : ''}">${hide ? h.replace(/<div class="xor">[\s\S]*<\/div>$/, '') + askBox('pa', last.ask) : h}${x.fb ? `<div class="fb ${x.ok ? 'ok' : 'bad'}">${x.fb}</div>` : ''}</li>`; }).join('')}</ol>` +
       (needAsk ? '' : k < O.steps.length ? `<button class="pri" type="button" id="nx">Next step (${k + 1} of ${O.steps.length})</button>` : `<button class="pri" type="button" id="fin">Done</button>`);
   } else $('op').innerHTML = S.failed.length ? `<b>Disk ${S.failed[0] + 1} has failed.</b> Click one of its blocks to see how a read is served from the other disks, or replace and rebuild it.` : '<b>Click any data block</b> to write a new value to it, or fail a disk.';
   const deg = S.failed.length === 1;
-  $('now').innerHTML = `<li><b>Array state:</b> ${lost ? '<span class="warn">failed, data lost</span>' : deg ? `<span class="warn">degraded</span>: disk ${S.failed[0] + 1} is down, and one more failure would lose data` : '<span class="okc">healthy</span>: every stripe can survive one disk failure'}</li><li><b>Capacity:</b> 12 data blocks of 16 total (3 of 4 disks)</li><li><b>Parity check:</b> ${ST.map((st, s) => { const ok = S.g[s].reduce((a, v) => a ^ v, 0) === 0; return `${st} ${ok ? '✓' : '✗'}`; }).join(', ')} (each stripe XORs to 0)</li>`;
+  $('now').innerHTML = `<li><b>Array state:</b> ${lost ? '<span class="warn">failed, data lost</span>' : deg ? `<span class="warn">degraded</span>: disk ${S.failed[0] + 1} is down, and one more failure would lose data` : '<span class="okc">healthy</span>: every stripe can survive one disk failure'}</li><li><b>Capacity:</b> 12 data blocks of 16 total (3 of 4 disks)</li><li><b>Parity check:</b> ${lost ? 'not possible with two disks down' : ST.map((st, s) => { const ok = S.g[s].reduce((a, v) => a ^ v, 0) === 0; return `${st} ${ok ? '✓' : '✗'}`; }).join(', ') + ' (each stripe XORs to 0)'}</li>`;
 }
 document.addEventListener('click', e => {
   const td = e.target.closest('td[data-s]'), b = e.target.closest('button');
@@ -194,7 +207,11 @@ document.addEventListener('click', e => {
   if (b.id === 'nx') { S.op.k++; render(); $('nx')?.focus(); }
   else if (b.id === 'fin') { S.op.done(); S.op = null; S.sel = null; render(); }
   else if (b.id === 'rb') { startRebuild(); render(); }
-  else if (b.dataset.f !== undefined) { if (S.op) { S.op.done(); S.op = null; } S.failed.push(+b.dataset.f); S.chg = []; S.sel = null; render(); }
+  else if (b.dataset.f !== undefined) {
+    if (S.op && S.op.rebuild && rebuiltCount() < ST.length) { S.rebuilt = rebuiltCount(); S.midRebuild = true; S.op = null; }   // the rebuild never finishes
+    else if (S.op) { S.op.done(); S.op = null; }
+    S.failed.push(+b.dataset.f); S.chg = []; S.sel = null; render();
+  }
   else if (b.dataset.chk) {
     const st = S.op.steps[Math.min(S.op.k, S.op.steps.length) - 1], v = ($(b.dataset.chk).value || '').trim();
     if (!/^[01]{8}$/.test(v)) { alertBox('Type exactly 8 bits, such as 01101001.'); return; }
