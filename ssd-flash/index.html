@@ -117,7 +117,7 @@ tr.hot td{background:var(--accbg);color:var(--acc);font-weight:700}
 <div class="top"><label class="chk"><input id="wl" type="checkbox" checked> Wear leveling (put new data in the least-erased free block)</label></div>
 <div class="two">
   <div class="panel"><h2>Flash translation layer (FTL)</h2><table id="ftl"></table></div>
-  <div class="panel"><h2>Cost so far</h2><div class="kv" id="stats"></div><p class="note">Timing from the SLC example on slide 58: program a page 51 + 220 µs, read a page 25 + 51 µs, erase a block 500 µs.</p></div>
+  <div class="panel"><h2>Cost so far</h2><div class="kv" id="stats"></div><p class="note">Timing from an example SLC flash chip (transfer + program, read + transfer): program a page 51 + 220 µs, read a page 25 + 51 µs, erase a block 500 µs.</p></div>
 </div>
 </div>
 <aside class="explain">
@@ -125,11 +125,11 @@ tr.hot td{background:var(--accbg);color:var(--acc);font-weight:700}
 <p>NAND flash has two rules that shape everything: a page can only be <b>programmed once</b> after an erase, and you can only <b>erase a whole block</b> at a time, never a single page.</p>
 <p>So when the host rewrites an LBA, the controller writes the new data to a <b>free page</b> somewhere else, marks the old copy <b>invalid</b>, and updates the <b>FTL</b> table that maps each LBA to its current page.</p>
 <p>Invalid pages waste space. <b>Garbage collection</b> picks a block, copies its still-valid pages elsewhere, then erases it. Those copies are extra writes the host never asked for, which is called <b>write amplification</b>. The spare space (<b>overprovisioning</b>: here 16 pages for 8 LBAs) gives GC room to work.</p>
-<p>Each block survives a limited number of erases. <b>Wear leveling</b> spreads erases evenly so no block wears out early.</p>
+<p>Each block survives a limited number of erases. <b>Wear leveling</b> spreads erases so no block wears out early. This simulator does it by choosing where <b>new</b> data goes. A block full of data that never changes is never erased, so it doesn't share the wear. Many real drives also move that data from time to time.</p>
 <h3>Right now</h3>
 <ul class="now" id="now"></ul>
 <h3>Try this</h3>
-<ol class="try"><li>Write LBAs 0–7 once. Where did they go, and how many pages are free?</li><li>Rewrite LBA 3. What happened to its old page?</li><li>Rewrite LBA 0 five times. When does garbage collection start, and how much write amplification does it cause?</li><li>Reset, turn wear leveling off, and repeat step 3 a few times. Compare the erase counts.</li></ol>
+<ol class="try"><li>Write LBAs 0–7 once. Where did they go, and how many pages are free?</li><li>Rewrite LBA 3. What happened to its old page?</li><li>Rewrite LBA 0 five times. When does garbage collection start, and how much write amplification does it cause?</li><li>Reset so the drive is empty, then click <b>Rewrite LBA 0 five times</b> eight times and note the erase counts. Reset, turn wear leveling off, and do the same. Which blocks take the wear?</li><li>Repeat step 4, but click <b>Write LBAs 0–7 once</b> after each Reset. Why does wear leveling make no difference now?</li></ol>
 </aside></div>
 </main>
 
