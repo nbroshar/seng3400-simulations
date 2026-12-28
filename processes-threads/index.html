@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Processes and threads: what is shared</title>
+<meta name="claude:search" content="An interactive comparison of processes and threads for an operating systems course. Two processes and two threads run the same code side by side. Students predict, then step through four experiments: changing a global variable, changing a local variable, one worker blocking on a disk read, and one worker crashing. A setting switches between the one-to-one and many-to-one threading models.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#1d1f22,#ecece8);--mut:light-dark(#5f656c,#a8ada8);--line:light-dark(#c9c9c4,#4a4a46);--plane:light-dark(#f0f0ec,#252523);--acc:light-dark(#c2410c,#fb8b4b);--accbg:light-dark(#fde7da,#4a2a18);--ok:light-dark(#1f7a3a,#6fd08f);--bad:light-dark(#b42318,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:12px 16px 40px}
+/* Fill a full HD projector without the presenter having to zoom the browser. */
+@media(min-width:1700px) and (min-height:900px){main{zoom:1.35}}
+h1{font-size:clamp(24px,2.6vw,32px);line-height:1.1;margin:0 0 10px}
+h2{font-size:20px;margin:0;line-height:1.2}
+h3{font-size:17px;margin:0 0 6px}
+p{margin:0 0 8px}
+code{font-family:ui-monospace,Menlo,Consolas,monospace}
+button,select{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 14px;min-height:44px}
+button{cursor:pointer}
+button:hover{border-color:var(--ink)}
+button.pri{background:var(--acc);border-color:var(--acc);color:light-dark(#fff,#1a1a19);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true]{border:2px solid var(--acc);background:var(--accbg);font-weight:700}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.hide{display:none!important}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.grow{flex:1}
+.chk{display:flex;gap:8px;align-items:center;min-height:44px}
+.chk input{width:22px;height:22px;accent-color:var(--acc)}
+.cap{background:var(--plane);border-radius:10px;padding:10px 14px;margin:10px 0;font-size:20px;min-height:76px}
+.cap .n{color:var(--acc);font-weight:700;margin-right:8px}
+.cap .res{display:block;font-size:17px;font-weight:600;margin-top:4px}
+.good{color:var(--ok)}.warn{color:var(--bad)}
+.ask{border:2px solid var(--acc);border-radius:10px;padding:10px 14px;margin:10px 0;font-size:20px;min-height:76px}
+.opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.opts button{text-align:left;font-size:17px}
+.sides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:10px}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.head code{color:var(--mut);font-size:16px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.proc{border:3px solid var(--ink);border-radius:12px;padding:8px;display:grid;gap:6px;align-content:start}
+.who{display:flex;justify-content:space-between;align-items:center;gap:6px;min-height:28px}
+.who b{font-size:17px}
+.st{font-size:15px;font-weight:700;border-radius:999px;padding:1px 10px;border:2px solid var(--ok);color:var(--ok);white-space:nowrap}
+.st.ready{border-color:var(--mut);color:var(--mut)}
+.st.stop{border-style:dashed;border-color:var(--bad);color:var(--bad)}
+.cell{border:1px solid var(--line);border-radius:6px;background:var(--plane);padding:3px 10px;min-height:32px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:16px}
+.cell code{font-weight:700;font-size:18px}
+.cell.hot{border-color:var(--acc);background:var(--accbg);color:var(--acc);box-shadow:0 0 0 2px var(--acc)}
+.dead{border-style:dashed;border-color:var(--bad)}
+.dead .cell{opacity:.4}
+.gap{min-height:28px}
+.thr{display:grid;gap:6px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.out{border-radius:6px;padding:3px 10px;min-height:32px;font:600 16px/1.6 ui-monospace,Menlo,Consolas,monospace;background:light-dark(#1d1f22,#0c0c0b);color:#f4f4f0}
+.kern{display:grid;grid-template-columns:1fr;gap:4px;margin-top:8px}
+.kern .two{gap:12px}
+.k{border:2px solid var(--mut);border-radius:8px;text-align:center;font-weight:600;font-size:15px;padding:3px}
+.k.stop{border-color:var(--bad);border-style:dashed;color:var(--bad)}
+.k.gone{border-color:var(--line);color:var(--mut);text-decoration:line-through}
+.say{font-size:18px;margin:8px 0 0;min-height:50px}
+.more{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:24px}
+.panel{background:var(--plane);border-radius:12px;padding:14px}
+.panel ul,.panel ol{margin:0;padding-left:20px}.panel li{margin-bottom:6px}
+@media(max-width:860px){.sides,.more{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.opts{grid-template-columns:minmax(0,1fr)}.two{gap:6px}.cell{padding:3px 6px;font-size:14px;flex-wrap:wrap}.who{flex-wrap:wrap}.proc{padding:6px}}
+</style>
+</head>
+<body>
+<main>
+<h1>Processes and threads: what is shared, what is private</h1>
+<div class="row" role="group" aria-label="Experiment" id="tabs"></div>
+<div id="cap" class="cap" aria-live="polite"></div>
+<div id="ask" class="ask hide" role="group" aria-labelledby="q"><div id="q"></div><div class="opts" id="opts"></div></div>
+<div class="row">
+  <button id="back" type="button">Back</button>
+  <button id="next" class="pri" type="button">Next step</button>
+  <button id="reset" type="button">Start over</button>
+  <label class="chk"><input id="predict" type="checkbox"> Predict first</label>
+  <span class="grow"></span>
+  <span id="modelbox" class="row"><label for="model">Threading model</label>
+  <select id="model"><option value="1:1">One-to-one (Linux, Windows)</option><option value="m:1">Many-to-one</option></select></span>
+</div>
+<div class="sides" id="sides"></div>
+
+<div class="more">
+  <section class="panel"><h3>What's going on</h3>
+    <p>Both sides run the same program with two workers, A and B. On the left, A made B with <code>fork()</code>. On the right, A made B with <code>pthread_create()</code>.</p>
+    <p>A <b>process</b> has its own memory. <b>Threads</b> live inside one process and share its memory, but each has its own stack and registers.</p></section>
+  <section class="panel"><h3>Try this</h3><ol>
+    <li>Run all four experiments with Predict first turned on.</li>
+    <li>In "One worker waits", switch the threading model to many-to-one and run it again. What changed, and why?</li>
+    <li>A browser gives each site its own process. Which experiment explains that choice?</li></ol></section>
+  <section class="panel"><h3>What this leaves out</h3><ul>
+    <li>The computer here has two CPU cores, so two workers can run at the same moment.</li>
+    <li>After <code>fork()</code>, Linux copies a page of memory only when someone writes to it. The program still sees two separate copies.</li>
+    <li>Thread stacks are separate, but they are in the same address space. A bad pointer in one thread can still damage another thread's stack.</li>
+    <li>Two threads writing one variable at the same moment is a race condition. That has its own simulation.</li></ul></section>
+</div>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const c = s => `<code>${esc(s)}</code>`;
+const STATUS = { run: ['Running', ''], ready: ['Ready', 'ready'], wait: ['Waiting', 'stop'], stuck: ["Can't run", 'stop'], fault: ['Fault', 'stop'], zombie: ['Zombie', 'stop'], dead: ['Terminated', 'stop'] };
+
+/* One machine per side. Processes hold two copies of x; threads hold one. */
+const fresh = many => ({
+  many,
+  P: { x: { A: 5, B: 5 }, n: { A: 1, B: 1 }, st: { A: 'run', B: 'run' }, out: { A: '', B: '' } },
+  T: { x: 5, n: { A: 1, B: 1 }, st: { A: many ? 'ready' : 'run', B: 'run' }, out: { A: '', B: '' } },
+  hot: []
+});
+
+/* Each step changes the machines, then says what happened. ask is shown before the next step;
+   reveal marks the step where the prediction is checked. */
+const LABS = {
+  global: {
+    name: 'Change a global', steps: [
+      { cap: () => `${c('int x = 5;')} is a global variable. Both workers can use the name x.`, P: 'Each process has its own x.', T: 'There is only one x.',
+        ask: () => ({ q: `B runs ${c('x = 9;')} Then A prints x. What does A print on each side?`, o: ['Process A prints 5. Thread A prints 9.', 'Process A prints 9. Thread A prints 5.', 'Both print 5.', 'Both print 9.'], a: 0 }) },
+      { cap: () => `B runs ${c('x = 9;')}`, go: s => { s.P.x.B = 9; s.T.x = 9; s.hot = ['PxB', 'Tx']; }, P: "Only process B's copy changes.", T: 'The one shared x changes.' },
+      { reveal: 1, cap: () => `A runs ${c('printf("%d", x);')}`, go: s => { s.P.out.A = s.P.x.A; s.T.out.A = s.T.x; s.hot = ['PxA', 'Tx', 'PoA', 'ToA']; }, P: 'A reads its own copy, which is still 5.', T: "A sees B's change: 9." },
+      { cap: () => 'Threads share global data. Processes do not.', P: 'To share data, processes must ask the kernel for a pipe, a message or shared memory.', T: 'Sharing is automatic. That is fast, but threads must take turns when they write.' }
+    ] },
+  local: {
+    name: 'Change a local', steps: [
+      { cap: () => `Each worker calls a function with a local variable, ${c('int n = 1;')}`, P: "Each n is on its own process's stack.", T: 'Each thread has its own stack, so there are two n variables here too.',
+        ask: () => ({ q: `B runs ${c('n = 7;')} Then A prints its n. What does A print on each side?`, o: ['Both print 1.', 'Both print 7.', 'Process A prints 1. Thread A prints 7.', 'Process A prints 7. Thread A prints 1.'], a: 0 }) },
+      { cap: () => `B runs ${c('n = 7;')}`, go: s => { s.P.n.B = 7; s.T.n.B = 7; s.hot = ['PnB', 'TnB']; }, P: "Only process B's stack changes.", T: "Only thread B's stack changes." },
+      { reveal: 1, cap: () => `A runs ${c('printf("%d", n);')}`, go: s => { for (const m of [s.P, s.T]) m.out.A = m.n.A; s.hot = ['PnA', 'TnA', 'PoA', 'ToA']; }, P: "A's n is still 1.", T: "A's n is still 1 here too." },
+      { cap: () => 'Each thread has its own stack and registers, so its local variables are its own.', P: 'Everything is private to the process.', T: 'Shared: code, global data, heap and open files. Private: stack and registers.' }
+    ] },
+  wait: {
+    name: 'One worker waits', model: 1, steps: [
+      { cap: s => s.many ? 'Both workers have work to do. Many-to-one: both threads share one kernel thread.' : 'Both workers have work to do. One-to-one: each thread has its own kernel thread.', P: 'The kernel can run each process on its own core.', T: s => s.many ? 'The kernel sees one thread, so A and B must take turns on one core.' : 'The kernel can run each thread on its own core.',
+        ask: s => ({ q: `B calls ${c('read()')} and has to wait for the disk. Who can keep working?`, o: ['Process A and thread A', 'Process A only', 'Thread A only', 'Neither one'], a: s.many ? 1 : 0 }) },
+      { cap: () => `B calls ${c('read()')} and waits for the disk.`, go: s => { s.P.st.B = 'wait'; s.T.st.B = 'wait'; if (s.many) s.T.st.A = 'stuck'; s.hot = ['PsB', 'TsB']; }, P: 'The kernel moves process B to Waiting.', T: s => s.many ? 'The one kernel thread is now waiting.' : "Only thread B's kernel thread waits." },
+      { reveal: 1, cap: () => 'A tries to keep working while B waits.', go: s => { s.P.out.A = 'working'; if (!s.many) s.T.out.A = 'working'; s.hot = ['PoA', s.many ? 'TsA' : 'ToA']; }, P: 'Process A keeps running.', T: s => s.many ? 'Thread A is stuck too. It has no kernel thread to run on.' : 'Thread A keeps running.' },
+      { cap: () => 'The disk finishes. B moves from Waiting to Ready.', go: s => { s.P.st.B = 'ready'; s.T.st.B = 'ready'; if (s.many) s.T.st.A = 'ready'; s.hot = ['PsB', 'TsB']; }, P: 'B can run again as soon as it gets a core.', T: s => s.many ? 'The kernel thread can run again, so A and B can take turns again.' : 'B can run again as soon as it gets a core.' },
+      { cap: s => s.many ? 'Many-to-one: one blocking call stops every thread in the process.' : 'One-to-one: when one thread waits, the others keep going.', go: s => { s.P.st.B = 'run'; s.T.st.B = 'run'; }, P: 'Processes never share a kernel thread, so this side is the same in both models.', T: s => s.many ? 'This is one reason Linux and Windows use one-to-one instead.' : 'This is how an app stays responsive while it loads a file.' }
+    ] },
+  crash: {
+    name: 'One worker crashes', steps: [
+      { cap: () => `B has a bug: it is about to write through a ${c('NULL')} pointer.`, P: 'A and B are separate processes.', T: 'A and B are inside the same process.',
+        ask: () => ({ q: `B runs ${c('*p = 1;')} with p set to NULL. Who is still running afterward?`, o: ['Process A and thread A', 'Process A only', 'Thread A only', 'Neither one'], a: 1 }) },
+      { cap: () => `B runs ${c('*p = 1;')} The hardware reports a fault to the kernel.`, go: s => { s.P.st.B = 'fault'; s.T.st.B = 'fault'; s.hot = ['PsB', 'TsB']; }, P: 'The kernel sends process B a segmentation fault signal.', T: 'The kernel sends the process a segmentation fault signal.' },
+      { reveal: 1, cap: () => 'The signal ends the whole process that caused the fault.', go: s => { s.P.st.B = 'zombie'; s.T.st.A = s.T.st.B = 'dead'; s.P.out.A = 'working'; s.hot = ['PoA']; }, P: 'Process B is gone. Process A is not affected.', T: 'Both threads were in that process, so thread A dies too.' },
+      { cap: () => `Process A calls ${c('wait()')} to learn how B ended.`, go: s => { s.P.st.B = 'dead'; s.P.out.A = 'B crashed'; s.hot = ['PoA']; }, P: 'A can report the error or start a new B.', T: 'Nothing is left here to handle the error.' },
+      { cap: () => 'Processes contain a crash. Threads do not.', P: 'Browsers put sites in separate processes, so one bad page does not close the rest.', T: 'Threads are cheaper and share data easily, but they share their failures too.' }
+    ] }
+};
+
+let S = { lab: 'global', i: 0, model: '1:1', predict: true, picks: {} };
+const pickKey = () => S.lab + (LABS[S.lab].model ? S.model : '');
+/* Replaying from the start keeps Back and Next consistent with no undo history. */
+function machine() {
+  const lab = LABS[S.lab], s = fresh(!!lab.model && S.model === 'm:1');
+  for (let k = 0; k <= S.i; k++) { s.hot = []; lab.steps[k].go?.(s); }
+  return s;
+}
+const val = (f, s) => typeof f === 'function' ? f(s) : f;
+
+function draw() {
+  const lab = LABS[S.lab], st = lab.steps[S.i], s = machine();
+  const hot = k => s.hot.includes(k) ? ' hot' : '';
+  const cell = (name, v, k) => `<div class="cell${hot(k)}"><span>${name}</span>${v ? c(v) : ''}</div>`;
+  const chip = (m, w) => `<span class="st ${STATUS[m.st[w]][1]}">${STATUS[m.st[w]][0]}</span>`;
+  const out = (m, w) => `<div class="out">${m.out[w] === '' ? '&gt;' : '&gt; ' + esc(m.out[w])}</div>`;
+  const gone = x => ['dead', 'zombie'].includes(x);
+  const kern = (label, x) => `<div class="k ${gone(x) ? 'gone' : ['wait', 'fault'].includes(x) ? 'stop' : ''}">${label}</div>`;
+
+  const rest = `<div class="pair">${cell('Code')}${cell('Heap')}</div>${cell('Open files')}`;
+  const proc = w => `<div class="proc${gone(s.P.st[w]) ? ' dead' : ''}"><div class="who"><b>Process ${w}</b>${chip(s.P, w)}</div>
+    ${cell('Global data', 'x = ' + s.P.x[w], 'Px' + w)}${rest}
+    <div class="gap"></div>${cell('Stack', 'n = ' + s.P.n[w], 'Pn' + w)}${cell('Registers')}${out(s.P, w)}</div>`;
+  const thr = w => `<div class="thr"><div class="who"><b>Thread ${w}</b>${chip(s.T, w)}</div>${cell('Stack', 'n = ' + s.T.n[w], 'Tn' + w)}${cell('Registers')}${out(s.T, w)}</div>`;
+
+  $('sides').innerHTML = `<section><div class="head"><h2>Two processes</h2><code>fork()</code></div>
+    <div class="two">${proc('A')}${proc('B')}</div>
+    <div class="kern"><div class="two">${['A', 'B'].map(w => kern('Kernel schedules process ' + w, s.P.st[w])).join('')}</div></div>
+    <p class="say">${val(st.P, s)}</p></section>
+    <section><div class="head"><h2>Two threads in one process</h2><code>pthread_create()</code></div>
+    <div class="proc${gone(s.T.st.B) ? ' dead' : ''}"><div class="who"><b>Shared by both threads</b></div>
+    ${cell('Global data', 'x = ' + s.T.x, 'Tx')}${rest}
+    <div class="two">${thr('A')}${thr('B')}</div></div>
+    <div class="kern">${s.many ? kern('Kernel schedules one thread for both A and B', s.T.st.B) : `<div class="two">${['A', 'B'].map(w => kern('Kernel schedules thread ' + w, s.T.st[w])).join('')}</div>`}</div>
+    <p class="say">${val(st.T, s)}</p></section>`;
+
+  const ask = S.predict && st.ask && S.picks[pickKey()] === undefined ? st.ask(s) : null;
+  $('ask').classList.toggle('hide', !ask);
+  $('cap').classList.toggle('hide', !!ask);
+  if (ask) {
+    $('q').innerHTML = `<b>Predict:</b> ${ask.q}`;
+    $('opts').innerHTML = ask.o.map((o, k) => `<button type="button" data-pick="${k}">${esc(o)}</button>`).join('');
+  }
+  let res = '';
+  const pick = S.picks[pickKey()];
+  if (S.predict && pick !== undefined) {
+    const src = lab.steps.find(x => x.ask).ask(s), mine = esc(src.o[pick]);
+    if (st.reveal) res = pick === src.a ? `<span class="res good">✓ Your prediction was right: ${mine}</span>` : `<span class="res warn">✗ You predicted: ${mine} The answer: ${esc(src.o[src.a])}</span>`;
+    else if (S.i < lab.steps.findIndex(x => x.reveal)) res = `<span class="res">Your prediction: ${mine}</span>`;
+  }
+  $('cap').innerHTML = `<span class="n">${S.i + 1}/${lab.steps.length}</span>${val(st.cap, s)}${res}`;
+
+  $('tabs').innerHTML = Object.keys(LABS).map((k, j) => `<button type="button" data-lab="${k}" aria-pressed="${k === S.lab}">${j + 1}. ${LABS[k].name}</button>`).join('');
+  $('back').disabled = $('reset').disabled = S.i === 0 && pick === undefined;
+  $('next').disabled = S.i === lab.steps.length - 1;
+  $('modelbox').classList.toggle('hide', !lab.model);
+  $('model').value = S.model;
+  $('predict').checked = S.predict;
+  save();
+}
+
+function move(d) {
+  const n = LABS[S.lab].steps.length;
+  /* Going back from the first step reopens the question. */
+  if (d < 0 && S.i === 0) delete S.picks[pickKey()];
+  S.i = Math.min(n - 1, Math.max(0, S.i + d));
+  draw();
+}
+function restart() { S.i = 0; delete S.picks[pickKey()]; draw(); }
+function open(lab) { S.lab = lab; if (location.hash !== '#' + lab) history.replaceState(null, '', '#' + lab); restart(); }
+
+$('back').onclick = () => move(-1);
+$('next').onclick = () => move(1);
+$('reset').onclick = restart;
+$('predict').onchange = e => { S.predict = e.target.checked; draw(); };
+$('model').onchange = e => { S.model = e.target.value; restart(); };
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.lab) { const k = b.dataset.lab; open(k); document.querySelector(`[data-lab=${k}]`).focus(); }
+  if (b.dataset.pick) { S.picks[pickKey()] = +b.dataset.pick; draw(); $('next').focus(); }
+});
+/* Arrow keys and Page Up/Down (presentation remotes) step the experiment. */
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('select')) return;
+  if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); move(1); }
+  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); move(-1); }
+  else if (Object.keys(LABS)[e.key - 1]) open(Object.keys(LABS)[e.key - 1]);
+});
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (Object.hasOwn(LABS, h) && h !== S.lab) open(h); });
+
+const KEY = 'os-sim-processes-threads-v1';
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} self.claude?.hot?.snapshot?.(() => S); }
+const valid = d => d && Object.hasOwn(LABS, d.lab) && LABS[d.lab].steps[d.i] && d.picks;
+function start(d) {
+  if (!valid(d)) { try { d = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { d = null; } }
+  if (valid(d)) S = d;
+  /* A link such as #crash opens that experiment from its first step. */
+  const h = location.hash.slice(1);
+  if (Object.hasOwn(LABS, h) && h !== S.lab) open(h); else draw();
+}
+self.claude?.hot?.ready ? self.claude.hot.ready(start) : start(self.claude?.hot?.data ?? null);
+}
+</script>
+</body>
+</html>
